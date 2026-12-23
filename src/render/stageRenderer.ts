@@ -809,8 +809,9 @@ export class StageRenderer {
     const rawMods = snapshot.modifiers ?? snapshot.stats.modifiers;
     const modEffects = resolveModifierEffects(rawMods);
     const kuangcao = Boolean(rawMods?.includes('kuangcao'));
-    const semanticMirrorActive = snapshot.songTimeMs < ink.mirrorUntilMs;
-    const mirrorX = modEffects.mirror || semanticMirrorActive;
+    const semanticMirrorActive = ink.mirrorUntilMs > 0 && snapshot.songTimeMs < ink.mirrorUntilMs;
+    // Mirror imagery is an overlay. Only 镜花 changes the layout and pointer mapping.
+    const mirrorX = modEffects.mirror;
     const mode = snapshot.mode ?? snapshot.stats.mode ?? 'solo';
 
     this.lastMirrorX = mirrorX;
@@ -897,17 +898,29 @@ export class StageRenderer {
     this.renderBackgroundLayer(ctx, metrics, snapshot.songTimeMs, snapshot.beatPhase, 0, bgExtras);
     ctx.restore();
 
+    // Apply scanline displacement before drawing targets, trails and HUD.
+    const dryGlitch = theme === 'glitch' && ink.dryInk > 0.35 ? (ink.dryInk - 0.35) * 0.38 : 0;
+    const intGlitch = ink.interference?.kind === 'glitch' ? 0.34 : 0;
+    const minGlitch = Math.max(dryGlitch, intGlitch);
+    if (
+      ((theme === 'glitch' || (this.effects.transition.active && this.effects.transition.to === 'glitch')) &&
+        Math.max(this.effects.getGlitchIntensity(), minGlitch) > 0.045) ||
+      intGlitch > 0.045
+    ) {
+      this.effects.applyGlitchSlices(ctx, this.canvas, metrics, minGlitch);
+    }
+
     // 2. Tone flash full-screen radial vignette & directional speed-lines
     this.effects.renderToneFlashBackdrop(ctx, metrics);
 
-    // 3. Stage world (camera transform + shake translation + subtle rotation)
+    // 3. Keep playable coordinates fixed while the background camera moves.
     ctx.save();
-    if (shake.active || camActive) {
-      ctx.translate(metrics.cx + camTx + shake.dx, metrics.cy + camTy + shake.dy);
-      ctx.rotate(camRot + shake.rot);
-      ctx.scale(camZoom, camZoom);
-      ctx.translate(-metrics.cx, -metrics.cy);
-    }
+
+    const accentCodes =
+      mode === 'coop'
+        ? [...this.coopP1Codes.accent, ...this.coopP2Codes.accent]
+        : this.dockCodes.accent;
+    const accentHeld = accentCodes.some((c) => snapshot.heldKeys.has(c));
 
     const baseRenderCtx: NoteRenderContext = {
       mirrorX,
@@ -919,6 +932,7 @@ export class StageRenderer {
       mode,
       dryInk: ink.dryInk,
       overdriveActive: ink.overdriveActive,
+      accentHeld,
       keyLabels: this.keyLabels,
       coopP1Labels: this.coopP1Labels,
       coopP2Labels: this.coopP2Labels,
@@ -1021,19 +1035,7 @@ export class StageRenderer {
       this.effects.renderPointerTrails(ctx, metrics, activeTrails, theme, trailNow, kuangcao);
     }
 
-    // 5. Horizontal glitch scanline slice tear on hit / ink->glitch transition / signal-loss / interference
-    const dryGlitch = theme === 'glitch' && ink.dryInk > 0.35 ? (ink.dryInk - 0.35) * 0.38 : 0;
-    const intGlitch = ink.interference?.kind === 'glitch' ? 0.34 : 0;
-    const minGlitch = Math.max(dryGlitch, intGlitch);
-    if (
-      ((theme === 'glitch' || (this.effects.transition.active && this.effects.transition.to === 'glitch')) &&
-        Math.max(this.effects.getGlitchIntensity(), minGlitch) > 0.045) ||
-      intGlitch > 0.045
-    ) {
-      this.effects.applyGlitchSlices(ctx, this.canvas, metrics, minGlitch);
-    }
-
-    // 6. Brief impact screen flash
+    // 5. Brief impact screen flash
     ctx.setTransform(metrics.dpr, 0, 0, metrics.dpr, 0, 0);
     this.effects.renderScreenFlash(ctx, metrics);
   }

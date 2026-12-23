@@ -63,7 +63,7 @@ function normalizeSfxKind(kind: string): SfxKind {
 
 const EPS = 0.0001;
 const NOISE_DURATION_SEC = 0.8;
-const DEFAULT_SFX_VOLUME = 0.78;
+export const DEFAULT_SFX_VOLUME = 0.5;
 
 const TONE_BASE_FREQ: Record<ToneDirection, number> = {
   1: 587.33, // D5 — 一声
@@ -305,8 +305,10 @@ export class SfxEngine {
         this.spawnTone(t, 'sine', 110, 68, 0.065, 0.092, 0.25, 0.002);
         break;
       case 'ui':
-        this.spawnTone(t, 'sine', 960, 740, 0.016, 0.034, 0.2, 0.0012);
-        this.spawnNoise(t, 'bandpass', 2900, 3.2, 0.014, 0.06);
+        // Crisp crystalline wind-chime + jade click (中V二次元清脆交互音)
+        this.spawnTone(t, 'sine', 1174.66, 1174.66, 0.01, 0.085, 0.16, 0.0012);
+        this.spawnTone(t + 0.014, 'sine', 1760, 1760, 0.01, 0.11, 0.1, 0.0012);
+        this.spawnNoise(t, 'bandpass', 3200, 3.0, 0.014, 0.045);
         break;
 
       // --- New mechanics ---
@@ -463,218 +465,170 @@ export class SfxEngine {
         this.glitchClick(t, level);
         break;
       case 'accent':
-        this.spawnTone(t, 'sine', 180, 42, 0.085, 0.23, 0.58 * level, 0.0012);
-        this.spawnTone(t, 'sine', 1850, 290, 0.014, 0.022, 0.17 * level, 0.001);
-        this.spawnTone(t, 'triangle', 240, 130, 0.055, 0.08, 0.16 * level, 0.0012);
-        this.spawnNoise(t, 'highpass', 2400, 0.9, 0.115, 0.25 * level);
+        // Warm punch + crystalline starlight chime (no harsh saw buzz)
+        this.spawnTone(t, 'sine', 160, 48, 0.085, 0.24, 0.54 * level, 0.0014);
+        this.spawnTone(t, 'sine', 1174.66, 1174.66, 0.01, 0.24, 0.15 * level, 0.0015);
+        this.spawnTone(t + 0.008, 'sine', 1760, 1760, 0.01, 0.22, 0.1 * level, 0.0015);
+        this.spawnNoise(t, 'bandpass', 3800, 1.4, 0.08, 0.14 * level);
         break;
       case 'holdStart':
-        this.glitchClick(t, 0.78 * level);
-        this.spawnFmPing(t, 880, 2, 420, 0.065, 0.19, 0.2 * level);
+        this.glitchClick(t, 0.8 * level);
+        this.spawnFmPing(t, 880, 2, 220, 0.055, 0.21, 0.18 * level);
         break;
       case 'holdTick':
-        this.spawnTone(t, 'sine', 1760, 2349.32, 0.025, 0.036, 0.12 * level, 0.0012);
-        this.spawnNoise(t, 'highpass', 7000, 0.8, 0.02, 0.06 * level);
+        this.spawnTone(t, 'sine', 1567.98, 1760, 0.02, 0.044, 0.12 * level, 0.0015);
+        this.spawnNoise(t, 'bandpass', 5600, 2.2, 0.018, 0.045 * level);
         break;
       case 'holdEnd':
-        this.spawnTone(t, 'sine', 880, 1174.66, 0.038, 0.19, 0.18 * level, 0.0015);
-        this.spawnTone(
-          t + 0.014,
-          'triangle',
-          1760,
-          1760,
-          0.01,
-          0.16,
-          0.09 * level,
-          0.0015,
-        );
+        this.spawnTone(t, 'sine', 880, 1174.66, 0.036, 0.22, 0.17 * level, 0.0015);
+        this.spawnTone(t + 0.014, 'sine', 1760, 1760, 0.01, 0.24, 0.11 * level, 0.0015);
         break;
       case 'mash': {
-        const pitchMult = 1 + Math.max(0, intensity - 0.7) * 0.28;
+        const pitchMult = 1 + Math.max(0, intensity - 0.7) * 0.26;
         const mashLevel = clamp(0.7 + (intensity - 0.7) * 0.22, 0.65, 1.0);
-        this.spawnFilteredTone(
+        this.spawnTone(
           t,
-          'square',
-          1220 * pitchMult,
-          1780 * pitchMult,
-          0.026,
-          0.036,
-          0.2 * mashLevel,
-          'bandpass',
-          Math.min(7600, 2600 * pitchMult),
-          2.0,
+          'triangle',
+          1180 * pitchMult,
+          1480 * pitchMult,
+          0.022,
+          0.044,
+          0.26 * mashLevel,
+          0.0012,
         );
-        this.spawnNoise(t, 'highpass', 6400, 0.9, 0.028, 0.17 * mashLevel);
+        this.spawnTone(
+          t,
+          'sine',
+          2240 * pitchMult,
+          2480 * pitchMult,
+          0.018,
+          0.036,
+          0.12 * mashLevel,
+          0.0012,
+        );
+        this.spawnNoise(t, 'bandpass', Math.min(7200, 4200 * pitchMult), 2.4, 0.024, 0.12 * mashLevel);
         break;
       }
       case 'mashComplete': {
-        this.spawnTone(t, 'sine', 195, 40, 0.09, 0.27, 0.56 * level, 0.0012);
-        const chord = [587.33, 698.46, 880, 1046.5, 1318.51];
+        this.spawnTone(t, 'sine', 172, 46, 0.09, 0.28, 0.52 * level, 0.0014);
+        const chord = [587.33, 880, 1174.66, 1318.51, 1760];
         chord.forEach((freq, idx) => {
-          const offset = idx * 0.016;
-          this.spawnFilteredTone(
-            t + offset,
-            'sawtooth',
-            freq,
-            freq,
-            0.01,
-            0.36 - idx * 0.02,
-            0.075 * level,
-            'lowpass',
-            5200,
-            1.4,
-          );
-          this.spawnTone(
-            t + offset,
-            'sine',
-            freq,
-            freq,
-            0.01,
-            0.38,
-            0.065 * level,
-            0.002,
-          );
+          const offset = idx * 0.018;
+          this.spawnTone(t + offset, 'sine', freq, freq, 0.01, 0.42 - idx * 0.02, 0.11 * level, 0.002);
+          this.spawnTone(t + offset, 'triangle', freq * 2, freq * 2, 0.01, 0.18, 0.035 * level, 0.0015);
         });
-        this.spawnNoise(t, 'highpass', 3600, 0.8, 0.16, 0.14 * level);
+        this.spawnNoise(t, 'bandpass', 4800, 1.4, 0.14, 0.1 * level);
         break;
       }
       case 'tone':
-        this.glitchToneBell(t, tone, 0.28 * level);
+        this.glitchToneBell(t, tone, 0.29 * level);
         break;
       case 'miss':
-        this.spawnFilteredTone(
-          t,
-          'sawtooth',
-          126,
-          92,
-          0.065,
-          0.086,
-          0.22,
-          'lowpass',
-          280,
-          1.0,
-        );
+        this.spawnTone(t, 'sine', 130, 74, 0.065, 0.092, 0.22, 0.002);
         break;
       case 'ui':
-        this.spawnTone(t, 'sine', 1320, 1760, 0.018, 0.038, 0.17, 0.0012);
+        this.spawnTone(t, 'sine', 1318.51, 1318.51, 0.01, 0.078, 0.15, 0.0012);
+        this.spawnTone(t + 0.014, 'sine', 1760, 1760, 0.01, 0.11, 0.1, 0.0012);
         break;
 
-      // --- New mechanics ---
+      // --- New mechanics (crystalline starry anime chimes) ---
       case 'fuse': {
-        // Power-chord snap with tight sub-punch and FM shimmer.
-        this.spawnTone(t, 'sine', 190, 48, 0.075, 0.22, 0.5 * level, 0.0012);
-        const power = [293.66, 440.0, 587.33, 880.0];
-        for (const freq of power) {
-          this.spawnFilteredTone(t, 'sawtooth', freq, freq, 0.01, 0.28, 0.075 * level, 'lowpass', 4800, 1.5);
-        }
-        this.spawnFmPing(t, 1174.66, 2, 480, 0.05, 0.22, 0.12 * level);
-        this.spawnNoise(t, 'highpass', 4200, 0.9, 0.065, 0.14 * level);
+        this.spawnTone(t, 'sine', 170, 50, 0.075, 0.24, 0.46 * level, 0.0014);
+        const chord = [587.33, 880.0, 1174.66, 1760.0];
+        chord.forEach((freq, idx) => {
+          this.spawnTone(t + idx * 0.008, 'sine', freq, freq, 0.01, 0.34, 0.12 * level, 0.002);
+        });
+        this.spawnFmPing(t, 1174.66, 2, 260, 0.05, 0.24, 0.11 * level);
         break;
       }
       case 'split':
-        // Digital tear: crisp ripping highpass sweep + stepped square cleave.
-        this.spawnSweptNoise(t, 'bandpass', 5800, 1200, 2.0, 0.115, 0.25 * level, 0.002);
-        this.spawnFilteredTone(t, 'square', 2200, 620, 0.045, 0.06, 0.15 * level, 'bandpass', 2600, 2.2);
-        this.spawnFilteredTone(t + 0.025, 'square', 1480, 2960, 0.035, 0.055, 0.11 * level, 'bandpass', 3200, 2.0);
-        this.spawnTone(t, 'sine', 1600, 320, 0.02, 0.03, 0.16 * level, 0.001);
+        this.spawnSweptNoise(t, 'bandpass', 5200, 1600, 2.2, 0.11, 0.2 * level, 0.002);
+        this.spawnTone(t, 'triangle', 1960, 880, 0.045, 0.065, 0.18 * level, 0.0012);
+        this.spawnTone(t + 0.02, 'sine', 1318.51, 1760, 0.035, 0.08, 0.14 * level, 0.0012);
         break;
       case 'holdBend': {
-        // Quick synth blip snap modulated by tone.
         const base = TONE_BASE_FREQ[tone];
-        const startF = tone === 4 ? base * 1.35 : tone === 2 ? base * 0.74 : tone === 3 ? base * 0.85 : base * 0.96;
-        const endF = tone === 4 ? base * 0.88 : tone === 2 ? base * 1.2 : tone === 3 ? base * 1.12 : base * 1.08;
-        this.spawnFilteredTone(t, 'square', startF, endF, 0.045, 0.085, 0.14 * level, 'bandpass', base * 2.4, 2.4);
-        this.spawnTone(t, 'sine', startF * 2, endF * 2, 0.04, 0.07, 0.1 * level, 0.001);
+        const startF = tone === 4 ? base * 1.3 : tone === 2 ? base * 0.78 : tone === 3 ? base * 0.88 : base * 0.96;
+        const endF = tone === 4 ? base * 0.9 : tone === 2 ? base * 1.16 : tone === 3 ? base * 1.1 : base * 1.06;
+        this.spawnTone(t, 'triangle', startF, endF, 0.048, 0.11, 0.16 * level, 0.0012);
+        this.spawnTone(t, 'sine', startF * 2, endF * 2, 0.042, 0.09, 0.1 * level, 0.0012);
         break;
       }
       case 'holdTip':
-        // Crisp crystalline cyber release flourish.
-        this.spawnFmPing(t, 1174.66, 2, 340, 0.045, 0.18, 0.14 * level);
-        this.spawnTone(t + 0.018, 'sine', 1760, 2349.32, 0.045, 0.2, 0.12 * level, 0.0015);
-        this.spawnNoise(t, 'highpass', 6200, 0.9, 0.075, 0.09 * level);
+        this.spawnFmPing(t, 1174.66, 2, 220, 0.045, 0.2, 0.14 * level);
+        this.spawnTone(t + 0.018, 'sine', 1760, 2349.32, 0.045, 0.24, 0.12 * level, 0.0015);
         break;
       case 'chargeStart':
-        // Soft rising cyber synth-charge swell.
-        this.spawnFilteredTone(t, 'sawtooth', 220, 660, 0.23, 0.26, 0.11 * level, 'bandpass', 1400, 2.4);
-        this.spawnTone(t, 'sine', 330, 880, 0.23, 0.26, 0.12 * level, 0.1);
-        this.spawnSweptNoise(t, 'highpass', 1200, 6400, 1.4, 0.22, 0.08 * level, 0.1);
+        this.spawnTone(t, 'triangle', 261.63, 523.25, 0.23, 0.26, 0.12 * level, 0.09);
+        this.spawnTone(t, 'sine', 392, 880, 0.23, 0.26, 0.13 * level, 0.1);
+        this.spawnSweptNoise(t, 'bandpass', 1200, 4800, 2.2, 0.22, 0.07 * level, 0.1);
         break;
       case 'chargeRelease':
-        // Heavy cyber-seal bass drop impact.
-        this.spawnTone(t, 'sine', 210, 38, 0.12, 0.34, 0.68 * level, 0.0012);
-        this.spawnFilteredTone(t, 'sawtooth', 146.83, 73.42, 0.09, 0.22, 0.2 * level, 'lowpass', 920, 2.0);
-        this.spawnFmPing(t, 880, 1.5, 520, 0.055, 0.24, 0.12 * level);
-        this.spawnNoise(t, 'highpass', 3200, 0.9, 0.1, 0.16 * level);
+        this.spawnTone(t, 'sine', 180, 44, 0.12, 0.34, 0.62 * level, 0.0014);
+        this.spawnTone(t, 'sine', 587.33, 587.33, 0.01, 0.34, 0.14 * level, 0.002);
+        this.spawnFmPing(t, 1174.66, 2, 280, 0.055, 0.26, 0.13 * level);
         break;
       case 'gliss':
-        // Expressive pitch-bending cyber synth sweep modulated by tone.
-        this.glitchSynthGliss(t, tone, 0.22 * level);
+        this.glitchSynthGliss(t, tone, 0.23 * level);
         break;
       case 'corruptPurify': {
-        // Crisp digital de-glitch shimmer arpeggio.
         const chord = [1046.5, 1318.51, 1567.98, 2093.0];
         chord.forEach((freq, idx) => {
-          this.spawnFmPing(t + idx * 0.02, freq, 2, 260, 0.04, 0.24 - idx * 0.02, 0.1 * level);
+          this.spawnFmPing(t + idx * 0.02, freq, 2, 180, 0.04, 0.26 - idx * 0.02, 0.11 * level);
         });
-        this.spawnSweptNoise(t, 'highpass', 4800, 8800, 0.9, 0.11, 0.11 * level, 0.0015);
+        this.spawnSweptNoise(t, 'bandpass', 4200, 7800, 1.4, 0.11, 0.09 * level, 0.0015);
         break;
       }
       case 'restFail':
-        // Harsh muted digital error buzz.
-        this.spawnFilteredTone(t, 'square', 148, 98, 0.07, 0.14, 0.22 * level, 'lowpass', 460, 1.8);
-        this.spawnFilteredTone(t + 0.045, 'sawtooth', 112, 82, 0.06, 0.12, 0.18 * level, 'lowpass', 380, 1.6);
+        this.spawnTone(t, 'triangle', 155, 92, 0.07, 0.14, 0.24 * level, 0.002);
+        this.spawnTone(t + 0.04, 'sine', 112, 76, 0.06, 0.12, 0.18 * level, 0.002);
         break;
       case 'overdriveStart': {
-        // Dramatic cyber bass-drop + wide shimmer burst.
-        this.spawnTone(t, 'sine', 240, 36, 0.18, 0.56, 0.66 * level, 0.0015);
-        const chord = [293.66, 440.0, 587.33, 880.0, 1174.66];
-        for (const freq of chord) {
-          this.spawnFilteredTone(t + 0.01, 'sawtooth', freq, freq, 0.02, 0.54, 0.06 * level, 'lowpass', 5800, 1.4);
-        }
-        this.spawnSweptNoise(t, 'highpass', 1800, 7600, 1.0, 0.42, 0.18 * level, 0.01);
+        // Radiant anime Cut-in starlight chime fanfare + deep taiko impact!
+        this.spawnTone(t, 'sine', 195, 44, 0.16, 0.52, 0.62 * level, 0.0015);
+        const sparkle = [587.33, 880.0, 1174.66, 1318.51, 1760.0, 2349.32];
+        sparkle.forEach((freq, idx) => {
+          this.spawnTone(t + idx * 0.024, 'sine', freq, freq, 0.01, 0.62 - idx * 0.04, 0.11 * level, 0.002);
+          this.spawnFmPing(t + idx * 0.024, freq, 2, 180, 0.05, 0.4, 0.06 * level);
+        });
+        this.spawnSweptNoise(t, 'bandpass', 1400, 6800, 1.4, 0.4, 0.15 * level, 0.012);
         break;
       }
       case 'overdriveEnd': {
-        // Gentle dissolving synth chime.
         const desc = [1760, 1318.51, 1046.5, 880];
         desc.forEach((freq, idx) => {
-          this.spawnFmPing(t + idx * 0.04, freq, 2, 140, 0.05, 0.34, (0.09 - idx * 0.012) * level);
+          this.spawnFmPing(t + idx * 0.04, freq, 2, 120, 0.05, 0.34, (0.095 - idx * 0.012) * level);
         });
-        this.spawnSweptNoise(t, 'bandpass', 4800, 1100, 1.4, 0.24, 0.06 * level, 0.008);
+        this.spawnSweptNoise(t, 'bandpass', 4200, 1100, 1.6, 0.24, 0.055 * level, 0.008);
         break;
       }
       case 'choice':
-        // Decisive crisp UI-lock click + neon ping.
         this.glitchClick(t, 0.82 * level);
-        this.spawnTone(t + 0.01, 'sine', 1567.98, 2093.0, 0.03, 0.16, 0.14 * level, 0.0012);
+        this.spawnTone(t + 0.01, 'sine', 1567.98, 2093.0, 0.03, 0.18, 0.14 * level, 0.0012);
         break;
       case 'duelClaim': {
-        // Triumphant brassy synth/FM sting.
-        this.spawnTone(t, 'sine', 190, 44, 0.09, 0.28, 0.52 * level, 0.0015);
+        this.spawnTone(t, 'sine', 175, 48, 0.09, 0.28, 0.5 * level, 0.0015);
         const fanfare: ReadonlyArray<[number, number, number]> = [
-          [0, 587.33, 0.22],
-          [0.05, 880.0, 0.28],
-          [0.1, 1174.66, 0.42],
+          [0, 587.33, 0.24],
+          [0.05, 880.0, 0.3],
+          [0.1, 1174.66, 0.44],
         ];
         for (const [off, freq, dur] of fanfare) {
-          this.spawnFilteredTone(t + off, 'sawtooth', freq, freq, 0.01, dur, 0.08 * level, 'lowpass', 4600, 1.6);
-          this.spawnFmPing(t + off, freq, 2, 320, 0.05, dur, 0.1 * level);
+          this.spawnTone(t + off, 'sine', freq, freq, 0.01, dur, 0.15 * level, 0.002);
+          this.spawnFmPing(t + off, freq, 2, 220, 0.05, dur, 0.1 * level);
         }
         break;
       }
       case 'interference':
-        // Static glitch burst warning.
-        this.spawnNoise(t, 'bandpass', 2800, 1.4, 0.055, 0.24 * level);
-        this.spawnNoise(t + 0.065, 'highpass', 4400, 0.9, 0.07, 0.2 * level);
-        this.spawnFilteredTone(t, 'square', 680, 180, 0.045, 0.05, 0.12 * level, 'bandpass', 1200, 2.5);
-        this.spawnFilteredTone(t + 0.06, 'square', 1120, 290, 0.05, 0.06, 0.11 * level, 'bandpass', 1800, 2.5);
+        this.spawnNoise(t, 'bandpass', 2400, 1.6, 0.06, 0.2 * level);
+        this.spawnTone(t, 'triangle', 520, 190, 0.05, 0.075, 0.15 * level, 0.0015);
+        this.spawnTone(t + 0.055, 'triangle', 760, 260, 0.05, 0.08, 0.13 * level, 0.0015);
         break;
       case 'seal':
-        // Deep crisp digital-vermilion stamp thump.
-        this.spawnTone(t, 'sine', 165, 42, 0.09, 0.26, 0.62 * level, 0.0012);
-        this.spawnTone(t, 'triangle', 420, 120, 0.03, 0.065, 0.2 * level, 0.001);
-        this.spawnNoise(t, 'highpass', 2600, 0.9, 0.05, 0.16 * level);
-        this.spawnFmPing(t + 0.008, 880, 2, 240, 0.04, 0.22, 0.08 * level);
+        this.spawnTone(t, 'sine', 150, 44, 0.09, 0.26, 0.58 * level, 0.0014);
+        this.spawnTone(t, 'triangle', 360, 120, 0.03, 0.065, 0.18 * level, 0.0012);
+        this.spawnNoise(t, 'bandpass', 2000, 1.5, 0.04, 0.14 * level);
+        this.spawnFmPing(t + 0.008, 880, 2, 160, 0.04, 0.26, 0.09 * level);
         break;
     }
   }
@@ -869,20 +823,10 @@ export class SfxEngine {
   }
 
   private glitchClick(t: number, level: number): void {
-    this.spawnTone(t, 'sine', 1400, 420, 0.022, 0.046, 0.34 * level, 0.001);
-    this.spawnNoise(t, 'highpass', 4800, 0.9, 0.026, 0.19 * level);
-    this.spawnFilteredTone(
-      t,
-      'square',
-      920,
-      780,
-      0.015,
-      0.022,
-      0.09 * level,
-      'bandpass',
-      1900,
-      1.8,
-    );
+    // Crisp glassy anime celesta-pop tap (zero square-wave buzz)
+    this.spawnTone(t, 'sine', 1280, 620, 0.018, 0.048, 0.34 * level, 0.001);
+    this.spawnTone(t, 'triangle', 2349.32, 1760, 0.015, 0.034, 0.12 * level, 0.001);
+    this.spawnNoise(t, 'bandpass', 4200, 2.2, 0.02, 0.12 * level);
   }
 
   private glitchToneBell(t: number, tone: ToneDirection, gain: number): void {

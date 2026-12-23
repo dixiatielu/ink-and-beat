@@ -1,10 +1,10 @@
-export type TutorialTrackVariant = 'ink' | 'finale';
+import { createHallReverbImpulse, createVocaloidInstrumentKit } from './vocaloidInstruments';
+
+export type TutorialTrackVariant = 'ink' | 'glitch' | 'finale';
 
 const BPM = 96;
 const BEAT_SEC = 60 / BPM; // 0.625s
-const EPS = 0.0001;
 
-// D minor / D minor pentatonic pitches (Hz)
 const P = {
   D2: 73.42,
   A2: 110.0,
@@ -42,25 +42,11 @@ function getOfflineAudioContextCtor(): typeof OfflineAudioContext {
   return Ctor;
 }
 
-function createNoiseBuffer(ctx: BaseAudioContext, seconds = 1.2): AudioBuffer {
-  const length = Math.ceil(ctx.sampleRate * seconds);
-  const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
-  const data = buffer.getChannelData(0);
-  let seed = 0x51a3c719;
-  for (let i = 0; i < length; i += 1) {
-    seed ^= seed << 13;
-    seed ^= seed >>> 17;
-    seed ^= seed << 5;
-    data[i] = (seed / 0x100000000) * 2;
-  }
-  return buffer;
-}
-
 /**
- * Synthesizes a clean, beginner-friendly 96 BPM backing groove for the
- * interactive tutorial ("初墨试笔"):
- * - 'ink':    16.8 beats (10.5s) — 4-beat woodblock count-in + calm guzheng & soft drum pulse.
- * - 'finale': 26.8 beats (16.75s) — count-in + ink intro + crisp electronic drop at beat 12 (7.5s).
+ * Synthesizes a warm, welcoming 96 BPM Chinese Vocaloid & guzheng backing track
+ * for the interactive tutorial ("初墨试笔"):
+ * - 'ink':    16.8 beats (10.5s) — 4-beat woodblock count-in + silk guzheng, piano & soft tanggu.
+ * - 'finale': 26.8 beats (16.75s) — count-in + guzheng intro + lively Vocaloid pop-guofeng drop at beat 12 (7.5s).
  */
 export async function synthesizeTutorialTrack(
   variant: TutorialTrackVariant,
@@ -72,370 +58,157 @@ export async function synthesizeTutorialTrack(
   const durationSec = variant === 'finale' ? 16.75 : 10.5;
   const OfflineCtor = getOfflineAudioContextCtor();
   const ctx = new OfflineCtor(2, Math.ceil(durationSec * sr), sr);
-  const noiseBuffer = createNoiseBuffer(ctx, 1.2);
+
+  const dryBus = ctx.createGain();
+  dryBus.gain.setValueAtTime(1.0, 0);
+
+  const reverbSend = ctx.createGain();
+  reverbSend.gain.setValueAtTime(0.32, 0);
+
+  const convolver = ctx.createConvolver();
+  convolver.buffer = createHallReverbImpulse(ctx, 1.0, 2.6, 0x51a3c719);
 
   const compressor = ctx.createDynamicsCompressor();
   compressor.threshold.setValueAtTime(-12, 0);
-  compressor.knee.setValueAtTime(10, 0);
-  compressor.ratio.setValueAtTime(3.2, 0);
-  compressor.attack.setValueAtTime(0.004, 0);
-  compressor.release.setValueAtTime(0.12, 0);
+  compressor.knee.setValueAtTime(12, 0);
+  compressor.ratio.setValueAtTime(3.0, 0);
+  compressor.attack.setValueAtTime(0.005, 0);
+  compressor.release.setValueAtTime(0.14, 0);
 
   const master = ctx.createGain();
-  master.gain.setValueAtTime(0.76, 0);
-  master.gain.setValueAtTime(0.76, durationSec - 0.55);
+  master.gain.setValueAtTime(0.8, 0);
+  master.gain.setValueAtTime(0.8, durationSec - 0.55);
   master.gain.linearRampToValueAtTime(0, durationSec - 0.04);
 
+  dryBus.connect(compressor);
+  reverbSend.connect(convolver);
+  convolver.connect(compressor);
   compressor.connect(master);
   master.connect(ctx.destination);
 
-  const panTo = (pan: number): StereoPannerNode => {
-    const p = ctx.createStereoPanner();
-    p.pan.setValueAtTime(pan, 0);
-    p.connect(compressor);
-    return p;
-  };
+  const kit = createVocaloidInstrumentKit(ctx, durationSec, dryBus, reverbSend, 0x51a3c719);
 
-  // Crisp woodblock metronome click (accented on downbeats)
-  const playWoodblock = (t: number, high: boolean, vol: number): void => {
-    if (t >= durationSec - 0.05) return;
-    const osc = ctx.createOscillator();
-    const env = ctx.createGain();
-    const filter = ctx.createBiquadFilter();
-    osc.type = 'triangle';
-    const base = high ? 1180 : 820;
-    osc.frequency.setValueAtTime(base * 1.12, t);
-    osc.frequency.exponentialRampToValueAtTime(base, t + 0.018);
-
-    filter.type = 'bandpass';
-    filter.frequency.setValueAtTime(base * 1.1, t);
-    filter.Q.setValueAtTime(4.2, t);
-
-    env.gain.setValueAtTime(EPS, t);
-    env.gain.linearRampToValueAtTime(vol, t + 0.003);
-    env.gain.exponentialRampToValueAtTime(EPS, t + 0.075);
-
-    osc.connect(filter);
-    filter.connect(env);
-    env.connect(compressor);
-    osc.start(t);
-    osc.stop(t + 0.085);
-  };
-
-  // Warm plucked guzheng voice
-  const playGuzheng = (t: number, freq: number, dur: number, vol: number, pan = 0): void => {
-    if (t >= durationSec - 0.05) return;
-    const osc1 = ctx.createOscillator();
-    const osc2 = ctx.createOscillator();
-    const osc2Gain = ctx.createGain();
-    const filter = ctx.createBiquadFilter();
-    const env = ctx.createGain();
-
-    osc1.type = 'triangle';
-    osc2.type = 'sawtooth';
-    osc1.frequency.setValueAtTime(freq, t);
-    osc2.frequency.setValueAtTime(freq * 2, t);
-    osc2Gain.gain.setValueAtTime(0.18, t);
-
-    filter.type = 'lowpass';
-    filter.frequency.setValueAtTime(Math.min(5400, freq * 6.5), t);
-    filter.frequency.exponentialRampToValueAtTime(Math.max(480, freq * 1.8), t + dur * 0.75);
-    filter.Q.setValueAtTime(1.1, t);
-
-    env.gain.setValueAtTime(EPS, t);
-    env.gain.linearRampToValueAtTime(vol, t + 0.008);
-    env.gain.exponentialRampToValueAtTime(EPS, t + dur);
-
-    osc1.connect(filter);
-    osc2.connect(osc2Gain);
-    osc2Gain.connect(filter);
-    filter.connect(env);
-    env.connect(panTo(pan));
-
-    osc1.start(t);
-    osc2.start(t);
-    osc1.stop(t + dur + 0.02);
-    osc2.stop(t + dur + 0.02);
-  };
-
-  // Soft taiko / frame drum pulse for ink section
-  const playSoftDrum = (t: number, vol: number, pitch = 112): void => {
-    if (t >= durationSec - 0.05) return;
-    const osc = ctx.createOscillator();
-    const env = ctx.createGain();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(pitch * 1.45, t);
-    osc.frequency.exponentialRampToValueAtTime(pitch * 0.56, t + 0.14);
-
-    env.gain.setValueAtTime(EPS, t);
-    env.gain.linearRampToValueAtTime(vol, t + 0.006);
-    env.gain.exponentialRampToValueAtTime(EPS, t + 0.24);
-
-    osc.connect(env);
-    env.connect(compressor);
-    osc.start(t);
-    osc.stop(t + 0.26);
-  };
-
-  // Subtle sustained pad chord
-  const playPad = (t: number, freqs: readonly number[], dur: number, vol: number, cutoff = 1100): void => {
-    const filter = ctx.createBiquadFilter();
-    filter.type = 'lowpass';
-    filter.frequency.setValueAtTime(cutoff, t);
-
-    const env = ctx.createGain();
-    env.gain.setValueAtTime(EPS, t);
-    env.gain.linearRampToValueAtTime(vol, t + 0.18);
-    env.gain.setValueAtTime(vol, Math.max(t + 0.2, t + dur - 0.28));
-    env.gain.exponentialRampToValueAtTime(EPS, t + dur);
-
-    filter.connect(env);
-    env.connect(compressor);
-
-    for (let i = 0; i < freqs.length; i += 1) {
-      const osc = ctx.createOscillator();
-      osc.type = 'triangle';
-      osc.frequency.setValueAtTime(freqs[i], t);
-      osc.detune.setValueAtTime((i - 1) * 4, t);
-      osc.connect(filter);
-      osc.start(t);
-      osc.stop(t + dur + 0.02);
-    }
-  };
-
-  // Tight electronic kick for glitch drop
-  const playKick = (t: number, vol: number): void => {
-    if (t >= durationSec - 0.05) return;
-    const osc = ctx.createOscillator();
-    const env = ctx.createGain();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(155, t);
-    osc.frequency.exponentialRampToValueAtTime(46, t + 0.095);
-
-    env.gain.setValueAtTime(EPS, t);
-    env.gain.linearRampToValueAtTime(vol, t + 0.004);
-    env.gain.exponentialRampToValueAtTime(EPS, t + 0.2);
-
-    osc.connect(env);
-    env.connect(compressor);
-    osc.start(t);
-    osc.stop(t + 0.22);
-  };
-
-  // Crisp filtered noise hi-hat
-  const playHat = (t: number, vol: number, dur = 0.05): void => {
-    if (t >= durationSec - 0.05) return;
-    const src = ctx.createBufferSource();
-    src.buffer = noiseBuffer;
-    const hp = ctx.createBiquadFilter();
-    hp.type = 'highpass';
-    hp.frequency.setValueAtTime(7200, t);
-    const env = ctx.createGain();
-    env.gain.setValueAtTime(EPS, t);
-    env.gain.linearRampToValueAtTime(vol, t + 0.002);
-    env.gain.exponentialRampToValueAtTime(EPS, t + dur);
-
-    src.connect(hp);
-    hp.connect(env);
-    env.connect(panTo(0.18));
-    src.start(t, (t * 0.37) % 0.6, dur + 0.02);
-  };
-
-  // Synth bass note for glitch drop
-  const playBass = (t: number, freq: number, dur: number, vol: number): void => {
-    if (t >= durationSec - 0.05) return;
-    const osc = ctx.createOscillator();
-    const filter = ctx.createBiquadFilter();
-    const env = ctx.createGain();
-    osc.type = 'sawtooth';
-    osc.frequency.setValueAtTime(freq, t);
-
-    filter.type = 'lowpass';
-    filter.frequency.setValueAtTime(680, t);
-    filter.frequency.exponentialRampToValueAtTime(210, t + dur);
-
-    env.gain.setValueAtTime(EPS, t);
-    env.gain.linearRampToValueAtTime(vol, t + 0.008);
-    env.gain.exponentialRampToValueAtTime(EPS, t + dur);
-
-    osc.connect(filter);
-    filter.connect(env);
-    env.connect(compressor);
-    osc.start(t);
-    osc.stop(t + dur + 0.02);
-  };
-
-  // Crisp pluck arp for glitch drop
-  const playSynthPluck = (t: number, freq: number, dur: number, vol: number, pan: number): void => {
-    if (t >= durationSec - 0.05) return;
-    const osc = ctx.createOscillator();
-    const filter = ctx.createBiquadFilter();
-    const env = ctx.createGain();
-    osc.type = 'square';
-    osc.frequency.setValueAtTime(freq, t);
-
-    filter.type = 'lowpass';
-    filter.frequency.setValueAtTime(3200, t);
-    filter.frequency.exponentialRampToValueAtTime(650, t + dur);
-
-    env.gain.setValueAtTime(EPS, t);
-    env.gain.linearRampToValueAtTime(vol, t + 0.004);
-    env.gain.exponentialRampToValueAtTime(EPS, t + dur);
-
-    osc.connect(filter);
-    filter.connect(env);
-    env.connect(panTo(pan));
-    osc.start(t);
-    osc.stop(t + dur + 0.02);
-  };
-
-  // 4-beat count-in shared by both variants
+  // 4-beat crisp woodblock count-in (beats 0, 1, 2, 3)
   for (let b = 0; b < 4; b += 1) {
-    playWoodblock(beat(b), b === 0, b === 0 ? 0.34 : 0.22);
+    kit.playWoodblock(beat(b), b === 0 ? 0.24 : 0.16, b === 0, 0);
   }
-  playPad(beat(0), [P.D4, P.A4], beat(4), 0.045, 760);
+  kit.playGuzheng(beat(0), P.D4, 1.2, 0.12, -0.25, 0.45);
+  kit.playGuzheng(beat(2), P.A4, 1.2, 0.11, 0.25, 0.45);
+  kit.playWindChime(beat(3.4), P.D5, 0.045, 0.15);
 
-  if (variant === 'ink') {
-    // 3 calm 4-beat bars (beats 4..15)
-    playPad(beat(4), [P.D3, P.A3, P.F4], beat(4), 0.055, 920);
-    playPad(beat(8), [P.Bb2, P.F3, P.D4], beat(4), 0.055, 920);
-    playPad(beat(12), [P.C3, P.G3, P.E4], beat(4), 0.055, 960);
-
-    const arp: readonly (readonly [number, number, number])[] = [
-      // Bar 2 (Dm)
-      [4, P.D4, -0.22],
-      [4.5, P.A4, 0.2],
-      [5, P.D5, -0.1],
-      [5.5, P.F4, 0.25],
-      [6, P.A4, -0.2],
-      [6.5, P.F5, 0.15],
-      [7, P.D5, 0],
-      [7.5, P.A4, -0.18],
-      // Bar 3 (Bb)
-      [8, P.D4, 0.2],
-      [8.5, P.A4, -0.22],
-      [9, P.C5, 0.12],
-      [9.5, P.F4, -0.15],
-      [10, P.D5, 0.22],
-      [10.5, P.A4, -0.12],
-      [11, P.F4, 0.1],
-      [11.5, P.D4, -0.2],
-      // Bar 4 (C -> Dm resolve)
-      [12, P.C4, -0.22],
-      [12.5, P.G4, 0.2],
-      [13, P.C5, -0.08],
-      [13.5, P.A4, 0.18],
-      [14, P.D5, 0],
-      [14.5, P.A4, -0.18],
-      [15, P.F4, 0.15],
-      [15.5, P.D4, 0],
+  if (variant === 'ink' || variant === 'glitch') {
+    const isGlitch = variant === 'glitch';
+    const chords: ReadonlyArray<{ bass: number; pad: readonly [number, number, number]; arp: readonly number[] }> = [
+      { bass: P.D2, pad: [P.D4, P.F4, P.A4], arp: [P.D4, P.F4, P.A4, P.D5] },
+      { bass: P.Bb2, pad: [P.D4, P.F4, P.Bb4], arp: [P.D4, P.F4, P.A4, P.C5] },
+      { bass: P.C3, pad: [P.C4, P.E4, P.G4], arp: [P.C4, P.E4, P.G4, P.D5] },
     ];
-    for (const [b, freq, pan] of arp) {
-      playGuzheng(beat(b), freq, BEAT_SEC * 1.35, 0.16, pan);
-    }
-
-    for (let b = 4; b < 16; b += 1) {
-      playWoodblock(beat(b), b % 4 === 0, b % 4 === 0 ? 0.2 : 0.12);
-      if (b % 2 === 0) {
-        playSoftDrum(beat(b), b % 4 === 0 ? 0.34 : 0.22, b % 4 === 0 ? 114 : 96);
+    chords.forEach((chord, idx) => {
+      const b0 = 4 + idx * 4;
+      kit.playPianoChord(beat(b0), chord.pad, beat(3.8), isGlitch ? 0.125 : 0.11, 0.014, 0.44);
+      kit.playFingerBass(beat(b0), chord.bass, beat(3.6), 0.21, isGlitch ? 1.05 : 0.85);
+      if (isGlitch) {
+        kit.playPopKick(beat(b0), 0.38, true);
+        kit.playPopKick(beat(b0 + 2), 0.32, true);
+        kit.playPopSnare(beat(b0 + 1), 0.2, true);
+        kit.playPopSnare(beat(b0 + 3), 0.22, false);
+      } else {
+        kit.playTanggu(beat(b0), 0.34, 0.96);
+        kit.playTanggu(beat(b0 + 2), 0.26, 1.04);
+        kit.playWoodblock(beat(b0 + 1), 0.14, false, 0.2);
+        kit.playWoodblock(beat(b0 + 3), 0.16, true, -0.2);
       }
-    }
-  } else {
-    // Finale: Ink intro (beats 4..11) -> crisp riser (beat 10.5..12) -> Glitch drop (beats 12..25)
-    playPad(beat(4), [P.D3, P.A3, P.F4], beat(4), 0.06, 980);
-    playPad(beat(8), [P.Bb2, P.F3, P.D4], beat(3.6), 0.065, 1180);
-
-    const introArp: readonly (readonly [number, number, number])[] = [
-      [4, P.D4, -0.24],
-      [4.5, P.F4, 0.18],
-      [5, P.A4, -0.12],
-      [5.5, P.D5, 0.22],
-      [6, P.F5, 0],
-      [6.5, P.D5, -0.2],
-      [7, P.A4, 0.16],
-      [7.5, P.F4, -0.1],
-      [8, P.D4, 0.2],
-      [8.5, P.A4, -0.2],
-      [9, P.D5, 0.14],
-      [9.5, P.F5, -0.14],
-      [10, P.D5, 0],
-      // Rising guzheng gliss into the beat 12 glitch drop
-      [10.75, P.D4, -0.3],
-      [11.0, P.F4, -0.18],
-      [11.25, P.A4, 0],
-      [11.5, P.D5, 0.18],
-      [11.75, P.F5, 0.3],
-    ];
-    for (const [b, freq, pan] of introArp) {
-      playGuzheng(beat(b), freq, BEAT_SEC * 1.15, 0.18, pan);
-    }
-
-    for (let b = 4; b < 12; b += 1) {
-      playWoodblock(beat(b), b % 4 === 0, b % 4 === 0 ? 0.22 : 0.13);
-      if (b % 2 === 0) {
-        playSoftDrum(beat(b), b % 4 === 0 ? 0.36 : 0.24, 112);
+      for (let s = 0; s < 8; s += 1) {
+        const note = chord.arp[s % chord.arp.length]!;
+        if (isGlitch) {
+          kit.playPipa(beat(b0 + s * 0.5), note, 0.36, 0.1, s % 2 === 0 ? -0.32 : 0.32, true);
+          kit.playCelesta(beat(b0 + s * 0.5), note * 2, 0.34, 0.045, s % 2 === 0 ? 0.3 : -0.3);
+        } else {
+          kit.playGuzheng(beat(b0 + s * 0.5), note, 0.65, 0.115, s % 2 === 0 ? -0.32 : 0.32, 0.44);
+        }
       }
+    });
+    if (isGlitch) {
+      kit.playVocaloidVoice(beat(4), P.A4, beat(3.4), 0.16, { vowel: 'i', rev: 0.52 });
+      kit.playVocaloidVoice(beat(8), P.C5, beat(3.4), 0.16, { prevFreq: P.A4, vowel: 'a', rev: 0.52 });
+      kit.playVocaloidVoice(beat(12), P.D5, beat(3.4), 0.17, { prevFreq: P.C5, vowel: 'o', rev: 0.52 });
+    } else {
+      kit.playDizi(beat(4), P.A4, beat(3.6), 0.075, -0.22, true);
+      kit.playDizi(beat(8), P.F4, beat(3.6), 0.075, 0.22, true);
+      kit.playDizi(beat(12), P.D5, beat(3.5), 0.085, 0, true);
     }
-
-    // Filtered noise riser leading into beat 12 (7.5s)
-    const riser = ctx.createBufferSource();
-    riser.buffer = noiseBuffer;
-    const riserFilter = ctx.createBiquadFilter();
-    riserFilter.type = 'bandpass';
-    riserFilter.Q.setValueAtTime(2.6, beat(10.5));
-    riserFilter.frequency.setValueAtTime(380, beat(10.5));
-    riserFilter.frequency.exponentialRampToValueAtTime(3400, beat(11.96));
-    const riserEnv = ctx.createGain();
-    riserEnv.gain.setValueAtTime(EPS, beat(10.5));
-    riserEnv.gain.linearRampToValueAtTime(0.16, beat(11.92));
-    riserEnv.gain.linearRampToValueAtTime(EPS, beat(12.0));
-    riser.connect(riserFilter);
-    riserFilter.connect(riserEnv);
-    riserEnv.connect(compressor);
-    riser.start(beat(10.5), 0, beat(1.55));
-
-    // Glitch drop impact & chords (beats 12..25)
-    playHat(beat(12), 0.22, 0.28);
-    playPad(beat(12), [P.D4, P.F4, P.A4], beat(4), 0.06, 1750);
-    playPad(beat(16), [P.C4, P.E4, P.G4], beat(4), 0.06, 1750);
-    playPad(beat(20), [P.D4, P.A4, P.D5], beat(4.5), 0.065, 1900);
-
-    const bassByBar: readonly [number, number, number][] = [
-      [12, 16, P.D2],
-      [16, 18, P.Bb2],
-      [18, 20, P.C3],
-      [20, 22, P.A2],
-      [22, 24, P.D2],
-    ];
-    for (const [startB, endB, freq] of bassByBar) {
-      for (let b = startB; b < endB; b += 1) {
-        playBass(beat(b), freq, BEAT_SEC * 0.45, 0.26);
-        playBass(beat(b + 0.5), freq * 2, BEAT_SEC * 0.42, 0.16);
-      }
-    }
-
-    const glitchScale = [P.D5, P.F5, P.A5, P.F5, P.C5, P.D5, P.A4, P.D5];
-    for (let b = 12; b < 24; b += 1) {
-      playKick(beat(b), b === 12 ? 0.54 : 0.42);
-      playHat(beat(b + 0.5), 0.11, 0.055);
-      playWoodblock(beat(b), b % 4 === 0, 0.1);
-      const idx = (b - 12) % glitchScale.length;
-      playSynthPluck(beat(b), glitchScale[idx], BEAT_SEC * 0.38, 0.085, idx % 2 === 0 ? -0.25 : 0.25);
-      playSynthPluck(
-        beat(b + 0.5),
-        glitchScale[(idx + 2) % glitchScale.length],
-        BEAT_SEC * 0.32,
-        0.06,
-        idx % 2 === 0 ? 0.25 : -0.25,
-      );
-    }
-
-    // Warm closing chord hit on beat 24
-    playSoftDrum(beat(24), 0.34, 98);
-    playGuzheng(beat(24), P.D4, BEAT_SEC * 2.2, 0.2, -0.2);
-    playGuzheng(beat(24.08), P.A4, BEAT_SEC * 2.1, 0.18, 0);
-    playGuzheng(beat(24.16), P.D5, BEAT_SEC * 2.0, 0.2, 0.2);
+    return ctx.startRendering();
   }
+
+  // 'finale': Bars 2–3 ink warm-up (beats 4–12), then lively Vocaloid guofeng-pop bloom (beats 12–26)
+  const preChords: ReadonlyArray<{ bass: number; pad: readonly [number, number, number]; arp: readonly number[] }> = [
+    { bass: P.D2, pad: [P.D4, P.F4, P.A4], arp: [P.D4, P.F4, P.A4, P.D5] },
+    { bass: P.C3, pad: [P.C4, P.E4, P.G4], arp: [P.C4, P.E4, P.G4, P.C5] },
+  ];
+  preChords.forEach((chord, idx) => {
+    const b0 = 4 + idx * 4;
+    kit.playPianoChord(beat(b0), chord.pad, beat(3.7), 0.12, 0.015, 0.42);
+    kit.playFingerBass(beat(b0), chord.bass, beat(3.6), 0.21, 0.9);
+    kit.playTanggu(beat(b0), 0.36, 0.98);
+    kit.playTanggu(beat(b0 + 2), 0.3, 1.04);
+    kit.playWoodblock(beat(b0 + 1), 0.16, false, 0.2);
+    kit.playWoodblock(beat(b0 + 3), 0.18, true, -0.2);
+    for (let s = 0; s < 8; s += 1) {
+      kit.playGuzheng(beat(b0 + s * 0.5), chord.arp[s % chord.arp.length]!, 0.55, 0.115, s % 2 === 0 ? -0.32 : 0.32, 0.42);
+    }
+  });
+  kit.playGuzhengGliss(beat(10.2), beat(11.8), [P.D4, P.F4, P.G4, P.A4, P.C5, P.D5, P.F5, P.A5], 0.12);
+
+  // Beat 12 (7.5s): bright Vocaloid pop-guofeng chorus bloom!
+  kit.playCrash(beat(12), 0.17);
+  kit.playWindChime(beat(12.05), P.A5, 0.055, 0.2);
+  const dropChords: ReadonlyArray<{ bass: number; bassOct: number; pad: readonly [number, number, number]; arp: readonly number[] }> = [
+    { bass: P.D2, bassOct: P.D3, pad: [P.D4, P.F4, P.A4], arp: [P.D4, P.F4, P.A4, P.D5, P.F5] },
+    { bass: P.Bb2, bassOct: P.A3, pad: [P.D4, P.F4, P.Bb4], arp: [P.D4, P.F4, P.A4, P.C5, P.D5] },
+    { bass: P.C3, bassOct: P.C4, pad: [P.C4, P.E4, P.G4], arp: [P.C4, P.E4, P.G4, P.C5, P.D5] },
+  ];
+  dropChords.forEach((chord, idx) => {
+    const b0 = 12 + idx * 4;
+    kit.playStringsPad(beat(b0), chord.pad, beat(3.9), 0.095, 2400);
+    kit.playPianoChord(beat(b0), chord.pad, beat(1.9), 0.135, 0.01, 0.38);
+    kit.playPianoChord(beat(b0 + 2), chord.pad, beat(1.9), 0.125, 0.01, 0.38);
+    for (let k = 0; k < 4; k += 1) {
+      kit.playPopKick(beat(b0 + k), 0.42, false);
+    }
+    kit.playPopSnare(beat(b0 + 1), 0.25, false);
+    kit.playPopSnare(beat(b0 + 3), 0.26, false);
+    for (let s = 0; s < 8; s += 1) {
+      kit.playHiHat(beat(b0 + s * 0.5), s % 4 === 2, s % 4 === 2 ? 0.07 : 0.04, s % 2 === 0 ? -0.2 : 0.2);
+      kit.playFingerBass(beat(b0 + s * 0.5), s % 2 === 0 ? chord.bass : chord.bassOct, beat(0.44), 0.23, 1.05);
+      kit.playPipa(beat(b0 + s * 0.5), chord.arp[s % chord.arp.length]!, 0.28, 0.095, s % 2 === 0 ? -0.35 : 0.35, true);
+      kit.playCelesta(beat(b0 + s * 0.5), chord.arp[(s + 2) % chord.arp.length]!, 0.32, 0.052, s % 2 === 0 ? 0.35 : -0.35);
+    }
+  });
+
+  // Joyful short Moli V5 singing hook in finale
+  const finaleVocal: ReadonlyArray<[number, number, number, 'a' | 'i' | 'e' | 'o']> = [
+    [12, P.D5, 1.0, 'a'], [13, P.F5, 1.0, 'i'], [14, P.A5, 1.5, 'o'], [15.5, P.F5, 0.5, 'e'],
+    [16, P.D5, 1.0, 'a'], [17, P.F5, 1.0, 'o'], [18, P.A5, 1.8, 'a'],
+    [20, P.C5, 1.0, 'e'], [21, P.D5, 1.0, 'i'], [22, P.F5, 1.8, 'a'],
+  ];
+  let prevF: number | null = null;
+  for (const [b, f, d, v] of finaleVocal) {
+    kit.playVocaloidVoice(beat(b), f, beat(d) + 0.08, 0.21, {
+      prevFreq: prevF,
+      vowel: v,
+      doubleTrack: true,
+      rev: 0.5,
+    });
+    prevF = f;
+  }
+
+  // Final stamp chord at beat 24 (15.0s)
+  kit.playTanggu(beat(24), 0.42, 0.94);
+  kit.playGuzheng(beat(24), P.D4, 1.6, 0.16, -0.3, 0.6);
+  kit.playGuzheng(beat(24) + 0.025, P.A4, 1.6, 0.16, 0, 0.6);
+  kit.playGuzheng(beat(24) + 0.05, P.D5, 1.6, 0.19, 0.3, 0.62);
+  kit.playOperaGong(beat(24), 'da', 0.26, 0);
+  kit.playWindChime(beat(24) + 0.08, P.D5, 0.055, 0);
 
   return ctx.startRendering();
 }

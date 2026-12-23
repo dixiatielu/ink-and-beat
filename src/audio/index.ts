@@ -1,5 +1,5 @@
 export { AudioClock } from './clock';
-export { SfxEngine } from './sfx';
+export { SfxEngine, DEFAULT_SFX_VOLUME } from './sfx';
 export type { SfxKind, ExtendedSfxKind } from './sfx';
 export { synthesizeDemoTrack } from './demoSynth';
 export { synthesizeTutorialTrack } from './tutorialSynth';

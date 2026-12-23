@@ -22,23 +22,23 @@ export const STRICT_JUDGE_WINDOWS = {
 
 export const EXACT_TIMING_WINDOW_MS = 18;
 
-export const HOLD_RELEASE_GRACE_MS = 115;
+export const HOLD_RELEASE_GRACE_MS = 145;
 export const HOLD_TICK_INTERVAL_MS = 110;
 export const HOLD_TICK_SFX_INTENSITY = 0.5;
-export const HOLD_PARTIAL_GOOD_RATIO = 0.55;
+export const HOLD_PARTIAL_GOOD_RATIO = 0.48;
 export const HOLD_DEFAULT_DURATION_MS = 500;
 export const HOLD_MIN_DURATION_MS = 120;
-export const HOLD_BEND_WINDOW_MS = 140;
-export const HOLD_TIP_WINDOW_MS = 150;
+export const HOLD_BEND_WINDOW_MS = 185;
+export const HOLD_TIP_WINDOW_MS = 195;
 
 export const CHARGE_DEFAULT_MS = 300;
-export const CHARGE_MIN_RATIO = 0.45;
-export const CHARGE_EARLY_WINDOW_MS = 180;
-export const FUSE_CHORD_WINDOW_MS = 75;
+export const CHARGE_MIN_RATIO = 0.3;
+export const CHARGE_EARLY_WINDOW_MS = 280;
+export const FUSE_CHORD_WINDOW_MS = 120;
 export const SPLIT_DEFAULT_STEP_MS = 180;
 export const GLISS_DEFAULT_STEP_MS = 180;
-export const REST_PENALTY_WINDOW_MS = JUDGE_WINDOWS.GOOD;
-export const CHOICE_WINDOW_MS = 260;
+export const REST_PENALTY_WINDOW_MS = 110;
+export const CHOICE_WINDOW_MS = 360;
 
 export const MIRROR_FX_DURATION_MS = 3200;
 export const CAMERA_DEFAULT_DURATION_MS = 450;

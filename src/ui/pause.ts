@@ -1,3 +1,4 @@
+import { DEFAULT_SFX_VOLUME } from '../audio/sfx';
 import type { GameMode } from '../chart';
 import { MODIFIER_MAP, resolveModifierEffects } from '../engine';
 import type { ModifierId } from '../engine';
@@ -130,7 +131,7 @@ export class PauseView {
             <div class="control-block" data-role="sfx-block">
               <div class="control-head">
                 <label class="control-title" for="pause-sfx-vol">打击音</label>
-                <span class="volume-val" data-role="sfx-val">78%</span>
+                <span class="volume-val" data-role="sfx-val">50%</span>
               </div>
               <input
                 id="pause-sfx-vol"
@@ -139,7 +140,7 @@ export class PauseView {
                 min="0"
                 max="100"
                 step="1"
-                value="78"
+                value="50"
               />
             </div>
           </div>
@@ -200,7 +201,7 @@ export class PauseView {
 
     this.setOffsetMs(initialOffsetMs);
     this.setMusicVolume(initialAudio?.musicVolume ?? 0.72);
-    this.setSfxVolume(initialAudio?.sfxVolume ?? 0.78);
+    this.setSfxVolume(initialAudio?.sfxVolume ?? DEFAULT_SFX_VOLUME);
 
     this.offsetSlider.addEventListener('input', () => {
       const value = Number(this.offsetSlider.value);
@@ -260,13 +261,22 @@ export class PauseView {
   }
 
   public setMode(
-    mode: 'standard' | 'tutorial',
+    mode: 'standard' | 'tutorial' | 'story',
     options?: { canSkip?: boolean; context?: PauseSessionContext },
   ): void {
     const isTutorial = mode === 'tutorial';
+    const isStory = mode === 'story';
     this.resumeLabelEl.textContent = isTutorial ? '继续练习' : '继续演奏';
-    this.restartLabelEl.textContent = isTutorial ? '重练本节' : '重新开始';
-    this.menuLabelEl.textContent = isTutorial ? '退出教程' : '返回主页';
+    this.restartLabelEl.textContent = isTutorial
+      ? '重练本节'
+      : isStory
+        ? '重奏本曲'
+        : '重新开始';
+    this.menuLabelEl.textContent = isTutorial
+      ? '退出教程'
+      : isStory
+        ? '返回章节录'
+        : '返回主页';
     this.skipStepBtn.hidden = !(isTutorial && options?.canSkip);
     if (isTutorial) {
       this.contextEl.hidden = true;

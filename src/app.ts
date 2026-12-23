@@ -1,4 +1,4 @@
-import { AudioManager, StageRecorder, analyzeAudioBuffer } from './audio';
+import { AudioManager, DEFAULT_SFX_VOLUME, SYNTH_TRACK_SPECS, StageRecorder, analyzeAudioBuffer } from './audio';
 import type { DecodedAudio } from './audio';
 import {
   BUILT_IN_SONGS,
@@ -60,6 +60,25 @@ import {
   renderCalligraphyScroll,
 } from './render';
 import {
+  STORY_CHAPTERS,
+  completeStoryChapter,
+  getDefaultBranchForChapter,
+  getStoryMenuBadge,
+  loadStoryProgress,
+  recordStoryDialogueChoice,
+  resetStoryProgress,
+  setStoryPreferredDifficulty,
+  unlockStoryEnding,
+} from './story';
+import type {
+  StoryBgmId,
+  StoryChapterId,
+  StoryEndingId,
+  StoryPostSongContext,
+  StoryProgress,
+  StoryResonanceDelta,
+} from './story';
+import {
   ChartEditorView,
   DEFAULT_EDITOR_TRACKS,
   HudView,
@@ -68,9 +87,11 @@ import {
   MultiplayerModal,
   PauseView,
   ResultView,
+  StoryView,
   TutorialView,
   combineTutorialStats,
   evaluateTutorialStep,
+  preloadDivaAssets,
 } from './ui';
 import type {
   EditorTrackOption,
@@ -91,7 +112,6 @@ const STORAGE_TUTORIAL_DONE_KEY = 'ink_and_beat_tutorial_done';
 
 const DEFAULT_OFFSET_MS = 0;
 const DEFAULT_MUSIC_VOLUME = 0.72;
-const DEFAULT_SFX_VOLUME = 0.78;
 const TUTORIAL_TAIL_SETTLE_MS = 900;
 const DUEL_INTERFERENCE_MS = 2200;
 
@@ -114,7 +134,7 @@ const MENU_SONGS: readonly MenuSongItem[] = BUILT_IN_SONGS.map((s) => ({
   durationMs: s.durationMs,
   tag: s.tags.slice(0, 2).join(' · '),
   initialTheme: s.initialTheme,
-  difficulties: ['normal', 'master'],
+  difficulties: ['easy', 'normal', 'master'],
 }));
 
 interface TutorialSession {
@@ -144,8 +164,10 @@ export interface InkAndBeatDebugState {
 export interface InkAndBeatDebug {
   startDemo: () => Promise<void>;
   startTutorial: (stepIndex?: number) => Promise<void>;
+  openStory: (chapterId?: StoryChapterId) => Promise<void>;
   seek: (ms: number) => void;
   setAutoplay: (on: boolean) => void;
+  triggerCutin: (theme?: ThemeId) => void;
   getState: () => InkAndBeatDebugState;
 }
 
@@ -349,6 +371,7 @@ export class InkAndBeatApp {
   private readonly menuView: MenuView;
   private readonly hudView: HudView;
   private readonly tutorialView: TutorialView;
+  private readonly storyView: StoryView;
   private readonly pauseView: PauseView;
   private readonly resultView: ResultView;
   private readonly keybindModal: KeybindModal;
@@ -369,6 +392,10 @@ export class InkAndBeatApp {
   private sealText: string;
   private menuSelection: MenuSelection;
   private activeRun: RunConfig;
+  private storyProgress: StoryProgress;
+  private activeStoryStage: { chapterId: StoryChapterId; difficulty: MenuDifficulty } | null = null;
+  private pendingStoryPost: { chapterId: StoryChapterId; context: StoryPostSongContext } | null = null;
+  private storyBgmSeq = 0;
 
   private tutorialSession: TutorialSession | null = null;
   private readonly tutorialPressedKeys = new Set<string>();
@@ -394,6 +421,7 @@ export class InkAndBeatApp {
   private lrcLoadSeq = 0;
   private analysisSeq = 0;
   private startSeq = 0;
+  private previewSeq = 0;
   private recordGen = 0;
   private matchStartTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -423,11 +451,12 @@ export class InkAndBeatApp {
     this.autoplay = readAutoplayQueryParam();
     this.keyBindings = loadKeyBindings();
     this.sealText = loadSealText();
+    this.storyProgress = loadStoryProgress(this.tutorialCompleted ? 'normal' : 'easy');
 
     const dailyFeihua = getDailyFeihuaChar();
     this.menuSelection = {
       songId: 'moren',
-      difficulty: 'normal',
+      difficulty: this.tutorialCompleted ? 'normal' : 'easy',
       mode: 'solo',
       modifiers: [],
       feihuaChar: dailyFeihua,
@@ -539,6 +568,10 @@ export class InkAndBeatApp {
         onOffsetChange: (ms) => this.handleOffsetChange(ms),
         onMusicVolumeChange: (vol) => this.handleMusicVolumeChange(vol),
         onSfxVolumeChange: (vol) => this.handleSfxVolumeChange(vol),
+        onSongPreview: (id) => {
+          if (id) void this.previewSong(id);
+          else this.stopSongPreview();
+        },
         onSongChange: (songId) => {
           this.menuSelection.songId = songId;
           this.syncMultiplayerMatchConfig();
@@ -569,6 +602,10 @@ export class InkAndBeatApp {
           void this.openEditor(true);
         },
         onOpenMultiplayer: () => this.openMultiplayerModal(),
+        onStartStory: () => {
+          void this.openStory();
+        },
+        onDivaPoke: () => this.playUiSfx(),
       },
       {
         theme: this.previewTheme,
@@ -588,6 +625,7 @@ export class InkAndBeatApp {
         recordSupported: this.recorder !== null,
         recordPv: false,
         multiplayer: { connected: false },
+        storyBadge: getStoryMenuBadge(this.storyProgress),
       },
     );
     this.menuView.setKeySummary(buildKeySummary(this.keyBindings));
@@ -610,6 +648,55 @@ export class InkAndBeatApp {
       onSelectStep: (idx) => this.selectTutorialStep(idx),
       onExit: () => this.returnToMenu(),
     });
+    this.tutorialView.setKeyBindings(this.keyBindings);
+
+    this.storyView = new StoryView(
+      {
+        onExitToMenu: () => {
+          this.activeStoryStage = null;
+          this.pendingStoryPost = null;
+          this.stopStoryBgm();
+          this.returnToMenu();
+        },
+        onThemeChange: (theme) => {
+          if (this.phase === 'story') {
+            this.applyTheme(theme);
+            this.renderer.setPreviewTheme(theme);
+          }
+        },
+        onBgmChange: (bgm, theme) => {
+          void this.handleStoryBgmChange(bgm, theme);
+        },
+        onPlaySfx: (kind, theme) => {
+          this.playStorySfx(kind, theme);
+        },
+        onDialogueChoice: (choiceId, optionId, delta) => {
+          this.handleStoryDialogueChoice(choiceId, optionId, delta);
+        },
+        onChapterStoryComplete: (chapterId) => {
+          this.handleStoryChapterComplete(chapterId);
+        },
+        onStartStage: (chapterId, difficulty) => {
+          void this.startStoryStage(chapterId, difficulty);
+        },
+        onSkipStageWithBranch: (chapterId, branchId) => {
+          this.handleStorySkipStage(chapterId, branchId);
+        },
+        onEndingComplete: (endingId) => {
+          this.handleStoryEndingComplete(endingId);
+        },
+        onDifficultyChange: (difficulty) => {
+          this.storyProgress = setStoryPreferredDifficulty(this.storyProgress, difficulty);
+          this.storyView.setProgress(this.storyProgress);
+        },
+        onResetProgress: () => {
+          this.storyProgress = resetStoryProgress(this.storyProgress.preferredDifficulty);
+          this.syncStoryProgressViews();
+          this.playStorySfx('ui', this.currentTheme);
+        },
+      },
+      this.storyProgress,
+    );
 
     this.pauseView = new PauseView(
       {
@@ -632,6 +719,7 @@ export class InkAndBeatApp {
       onStartDemo: () => {
         void this.startDemo();
       },
+      onContinueStory: () => this.handleContinueStoryFromResult(),
       onSealChange: (text, canvas) => this.handleSealChange(text, canvas),
       onExportScroll: (canvas) => this.handleExportScroll(canvas),
       onExportVideo: () => this.handleExportVideo(),
@@ -709,6 +797,7 @@ export class InkAndBeatApp {
       this.menuView.el,
       this.hudView.el,
       this.tutorialView.el,
+      this.storyView.el,
       this.pauseView.el,
       this.resultView.el,
       this.editorView.el,
@@ -739,12 +828,14 @@ export class InkAndBeatApp {
     this.mounted = true;
 
     this.root.replaceChildren(this.shell);
+    preloadDivaAssets();
     this.renderer.resize();
     this.renderer.reset(this.previewTheme);
     this.renderer.setPreviewTheme(this.previewTheme);
     this.setPhase('menu');
 
     window.addEventListener('resize', this.handleResize);
+    document.addEventListener('visibilitychange', this.handleVisibilityChange);
     window.addEventListener('keydown', this.handleTutorialKeyDown);
     window.addEventListener('keyup', this.handleTutorialKeyUp);
     window.addEventListener('blur', this.handleTutorialBlur);
@@ -769,6 +860,8 @@ export class InkAndBeatApp {
     this.cancelRecording();
 
     window.removeEventListener('resize', this.handleResize);
+    document.removeEventListener('visibilitychange', this.handleVisibilityChange);
+    this.stopSongPreview();
     window.removeEventListener('keydown', this.handleTutorialKeyDown);
     window.removeEventListener('keyup', this.handleTutorialKeyUp);
     window.removeEventListener('blur', this.handleTutorialBlur);
@@ -780,6 +873,7 @@ export class InkAndBeatApp {
     this.keybindModal.dispose();
     this.multiplayerModal.dispose();
     this.editorView.dispose();
+    this.storyView.dispose();
     this.hudView.dispose();
     this.resultView.dispose();
     this.audio.dispose();
@@ -788,7 +882,37 @@ export class InkAndBeatApp {
     this.shell.remove();
   }
 
+  private readonly handleVisibilityChange = (): void => {
+    if (document.hidden && this.phase === 'menu') this.stopSongPreview();
+  };
+
+  private stopSongPreview(): void {
+    ++this.previewSeq;
+    this.audio.stopPreview();
+    this.menuView.setPreviewState('idle');
+  }
+
+  private async previewSong(id: SynthTrackId): Promise<void> {
+    if (this.phase !== 'menu' || this.menuView.getActiveTab() !== 'songs') return;
+    this.stopSongPreview();
+    const seq = this.previewSeq;
+    this.menuView.setPreviewState('loading');
+    try {
+      const [, buffer] = await Promise.all([this.unlockAudio(), this.audio.loadSynthTrack(id)]);
+      // Rapid switching or leaving the menu can invalidate a pending decode.
+      if (seq !== this.previewSeq) return;
+      const { startSec, durationSec } = SYNTH_TRACK_SPECS[id].preview;
+      this.audio.playPreview(buffer, startSec, durationSec, () => this.menuView.setPreviewState('idle'));
+      this.menuView.setPreviewState('playing', durationSec);
+    } catch {
+      if (seq === this.previewSeq) this.menuView.setPreviewState('error');
+    }
+  }
+
   public async startDemo(selection?: MenuSelection): Promise<void> {
+    this.stopSongPreview();
+    this.activeStoryStage = null;
+    this.pendingStoryPost = null;
     const sel: MenuSelection = selection
       ? { ...selection, modifiers: [...selection.modifiers] }
       : { ...this.menuView.getSelection(), modifiers: [...this.menuView.getSelection().modifiers] };
@@ -840,6 +964,9 @@ export class InkAndBeatApp {
   }
 
   public async startTutorial(initialStepIndex = 0): Promise<void> {
+    this.stopSongPreview();
+    this.activeStoryStage = null;
+    this.pendingStoryPost = null;
     const stepIndex = clamp(Math.floor(initialStepIndex), 0, TUTORIAL_STEPS.length - 1);
     const seq = ++this.startSeq;
     this.editorTestPlay = false;
@@ -853,8 +980,11 @@ export class InkAndBeatApp {
       await this.unlockAudio();
       const step = TUTORIAL_STEPS[stepIndex]!;
       await this.audio.getTutorialBuffer(step.audioVariant);
-      const otherVariant = step.audioVariant === 'ink' ? 'finale' : 'ink';
-      void this.audio.getTutorialBuffer(otherVariant).catch(() => {});
+      for (const variant of ['ink', 'glitch', 'finale'] as const) {
+        if (variant !== step.audioVariant) {
+          void this.audio.getTutorialBuffer(variant).catch(() => {});
+        }
+      }
       if (seq !== this.startSeq || !this.mounted) return;
 
       this.audio.stop();
@@ -882,6 +1012,8 @@ export class InkAndBeatApp {
   }
 
   public async startLocal(selection?: MenuSelection): Promise<void> {
+    this.activeStoryStage = null;
+    this.pendingStoryPost = null;
     const sel: MenuSelection = selection
       ? { ...selection, modifiers: [...selection.modifiers] }
       : { ...this.menuView.getSelection(), modifiers: [...this.menuView.getSelection().modifiers] };
@@ -978,6 +1110,14 @@ export class InkAndBeatApp {
       });
       this.pauseView.setSongInfo(this.activeChart.meta.title, label);
       this.pauseView.setSessionContext(null);
+    } else if (this.activeStoryStage) {
+      const spec = STORY_CHAPTERS.find((c) => c.id === this.activeStoryStage!.chapterId);
+      const label = spec
+        ? `第${spec.numeral}章 · ${snapshot.sectionLabel || spec.title}`
+        : snapshot.sectionLabel;
+      this.pauseView.setMode('story');
+      this.pauseView.setSongInfo(this.activeChart.meta.title, label);
+      this.pauseView.setSessionContext(null);
     } else {
       const branchId = snapshot.ink?.activeBranchId;
       const branchLabels = extractBranchLabels(this.activeChart);
@@ -1049,6 +1189,14 @@ export class InkAndBeatApp {
     this.pointer.clearTrails();
     this.renderer.setPointerTrails([]);
     this.lastSnapshot = null;
+
+    if (this.activeStoryStage && this.phase !== 'story') {
+      this.activeStoryStage = null;
+      this.pendingStoryPost = null;
+      this.setPhase('story');
+      this.storyView.showHub(this.storyProgress);
+      return;
+    }
 
     if (this.editorTestPlay && this.phase !== 'editor') {
       this.editorTestPlay = false;
@@ -1163,6 +1311,7 @@ export class InkAndBeatApp {
 
   private beginPlay(chart: ChartData, buffer: AudioBuffer, run?: RunConfig): void {
     const isTutorial = this.tutorialSession !== null;
+    const tutStep = isTutorial ? TUTORIAL_STEPS[this.tutorialSession!.stepIndex] ?? null : null;
     const config: RunConfig = isTutorial
       ? { mode: 'solo', modifiers: [], feihuaChar: null, recordPv: false }
       : run
@@ -1195,6 +1344,7 @@ export class InkAndBeatApp {
       modifiers: config.modifiers,
       keyBindings: this.keyBindings,
       feihuaChar: config.mode === 'medley' ? config.feihuaChar : null,
+      initialInkGauge: tutStep?.initialInkGauge,
       onPauseRequest: () => this.handlePauseToggle(),
       onRestartRequest: () => this.restart(),
     });
@@ -1211,7 +1361,7 @@ export class InkAndBeatApp {
     this.renderer.reset(initialTheme);
     this.hudView.reset();
     this.hudView.setAutoplay(this.autoplay);
-    this.hudView.setOverdriveVisible(!isTutorial);
+    this.hudView.setOverdriveVisible(!isTutorial || Boolean(tutStep?.enableOverdrive));
     this.hudView.setOverdriveKeyHint(getOverdriveHint(this.keyBindings));
     this.hudView.setBranchLabels(extractBranchLabels(preparedChart));
     if (!isTutorial && config.mode === 'duel' && this.mp.opponent) {
@@ -1245,6 +1395,8 @@ export class InkAndBeatApp {
   }
 
   private setPhase(phase: GamePhase): void {
+    if (this.phase === 'menu' && phase !== 'menu') this.stopSongPreview();
+    if (this.phase === 'story' && phase !== 'story') this.stopStoryBgm();
     this.phase = phase;
     this.shell.dataset.phase = phase;
     const showTutorial =
@@ -1252,6 +1404,7 @@ export class InkAndBeatApp {
     this.menuView.setVisible(phase === 'menu');
     this.hudView.setVisible(phase === 'playing' || phase === 'paused');
     this.tutorialView.setVisible(showTutorial);
+    this.storyView.setVisible(phase === 'story');
     this.pauseView.setVisible(phase === 'paused');
     this.resultView.setVisible(phase === 'result');
     this.editorView.setVisible(phase === 'editor');
@@ -1265,8 +1418,8 @@ export class InkAndBeatApp {
 
   private syncInputEnabled(): void {
     const modalOpen = this.keybindModal.isOpen() || this.multiplayerModal.isOpen();
-    this.input.setEnabled(!modalOpen && this.phase !== 'editor');
-    const allowPointer = !modalOpen && this.phase === 'playing' && this.tutorialSession === null;
+    this.input.setEnabled(!modalOpen && this.phase !== 'editor' && this.phase !== 'story');
+    const allowPointer = !modalOpen && this.phase === 'playing';
     this.pointer.setEnabled(allowPointer);
     if (!allowPointer) {
       this.pointer.clearTrails();
@@ -1721,6 +1874,7 @@ export class InkAndBeatApp {
     this.renderer.setKeyBindings(this.keyBindings);
     this.hudView.setOverdriveKeyHint(getOverdriveHint(this.keyBindings));
     this.menuView.setKeySummary(buildKeySummary(this.keyBindings));
+    this.tutorialView.setKeyBindings(this.keyBindings);
     this.playUiSfx();
     this.syncInputEnabled();
   }
@@ -1761,7 +1915,8 @@ export class InkAndBeatApp {
   ): { songId: SynthTrackId; difficulty: MenuDifficulty } {
     const [base, diff] = rawChartId.split(':');
     const songId = toSynthTrackId(synthTrackId ?? base, toSynthTrackId(this.menuSelection.songId));
-    const difficulty: MenuDifficulty = diff === 'master' ? 'master' : 'normal';
+    const difficulty: MenuDifficulty =
+      diff === 'master' ? 'master' : diff === 'easy' ? 'easy' : 'normal';
     return { songId, difficulty };
   }
 
@@ -1901,6 +2056,158 @@ export class InkAndBeatApp {
     }
   }
 
+  // ---------- Story Mode (墨韵双境录) ----------
+  public async openStory(chapterId?: StoryChapterId): Promise<void> {
+    this.stopSongPreview();
+    this.startSeq += 1;
+    this.cancelPendingMatchStart();
+    this.cancelRecording();
+    this.clearTutorialSession();
+    this.activeStoryStage = null;
+    this.pendingStoryPost = null;
+    this.editorTestPlay = false;
+    this.audio.stop();
+    this.audio.setPlaybackRate(1);
+    this.audio.setDryInk(0);
+    this.audio.setOverdrive(false);
+    this.engine?.clearHeldKeys();
+    this.pointer.clearTrails();
+    this.renderer.setPointerTrails([]);
+
+    await this.unlockAudio();
+    if (!this.mounted) return;
+    this.playUiSfx();
+    this.setPhase('story');
+    if (chapterId) {
+      this.storyView.openChapter(chapterId);
+    } else {
+      this.storyView.showHub(this.storyProgress);
+    }
+  }
+
+  private syncStoryProgressViews(): void {
+    this.storyView.setProgress(this.storyProgress);
+    const badge = getStoryMenuBadge(this.storyProgress);
+    this.menuView.setStoryBadge(badge.text, badge.completed);
+  }
+
+  private playStorySfx(kind: string, theme: ThemeId): void {
+    if (!this.audioUnlocked) {
+      void this.unlockAudio().then(() => {
+        try {
+          this.audio.playSfx(kind, theme);
+        } catch {
+          // Ignore SFX errors
+        }
+      });
+      return;
+    }
+    try {
+      this.audio.playSfx(kind, theme);
+    } catch {
+      // Ignore SFX errors
+    }
+  }
+
+  private stopStoryBgm(): void {
+    this.storyBgmSeq += 1;
+    this.audio.stopStoryBgm(0.2);
+  }
+
+  private async handleStoryBgmChange(bgm: StoryBgmId, theme: ThemeId): Promise<void> {
+    const seq = ++this.storyBgmSeq;
+    if (bgm === 'none') {
+      this.audio.stopStoryBgm(0.3);
+      return;
+    }
+    try {
+      await this.unlockAudio();
+      const buffer = await this.audio.loadSynthTrack(bgm);
+      if (seq !== this.storyBgmSeq || !this.mounted || this.phase !== 'story') return;
+      this.audio.playStoryBgm(buffer, theme);
+    } catch {
+      // Story scenes remain playable without ambient BGM if decode fails
+    }
+  }
+
+  private handleStoryDialogueChoice(
+    choiceId: string,
+    optionId: string,
+    delta?: StoryResonanceDelta,
+  ): void {
+    this.storyProgress = recordStoryDialogueChoice(this.storyProgress, choiceId, optionId, delta);
+    this.syncStoryProgressViews();
+  }
+
+  private handleStoryChapterComplete(chapterId: StoryChapterId): void {
+    this.storyProgress = completeStoryChapter(this.storyProgress, chapterId);
+    this.syncStoryProgressViews();
+  }
+
+  private handleStoryEndingComplete(endingId: StoryEndingId): void {
+    this.storyProgress = unlockStoryEnding(this.storyProgress, endingId);
+    this.syncStoryProgressViews();
+  }
+
+  private handleStorySkipStage(chapterId: StoryChapterId, branchId: string): void {
+    this.storyProgress = completeStoryChapter(this.storyProgress, chapterId, {
+      chosenBranchId: branchId,
+    });
+    this.syncStoryProgressViews();
+    this.storyView.startPostSongScene(chapterId, {
+      branchId,
+      skipped: true,
+    });
+  }
+
+  private async startStoryStage(
+    chapterId: StoryChapterId,
+    difficulty: MenuDifficulty,
+  ): Promise<void> {
+    const spec = STORY_CHAPTERS.find((c) => c.id === chapterId);
+    if (!spec?.songId) return;
+
+    const seq = ++this.startSeq;
+    this.stopStoryBgm();
+    this.editorTestPlay = false;
+    this.clearTutorialSession();
+
+    try {
+      await this.unlockAudio();
+      const chart = createBuiltInChart(spec.songId, difficulty);
+      const buffer = await this.audio.loadSynthTrack(spec.songId);
+      if (seq !== this.startSeq || !this.mounted) return;
+
+      this.activeStoryStage = { chapterId, difficulty };
+      this.pendingStoryPost = null;
+      this.beginPlay(chart, buffer, {
+        mode: 'solo',
+        modifiers: [],
+        feihuaChar: null,
+        recordPv: false,
+      });
+    } catch (err) {
+      if (seq !== this.startSeq || !this.mounted) return;
+      this.activeStoryStage = null;
+      this.setPhase('story');
+      this.storyView.showHub(this.storyProgress);
+      this.menuView.setError(getErrorMessage(err, '剧情曲目加载失败，请重试。'));
+    }
+  }
+
+  private handleContinueStoryFromResult(): void {
+    const pending = this.pendingStoryPost;
+    this.activeStoryStage = null;
+    this.pendingStoryPost = null;
+    this.playUiSfx();
+    this.setPhase('story');
+    if (pending) {
+      this.storyView.startPostSongScene(pending.chapterId, pending.context);
+    } else {
+      this.storyView.showHub(this.storyProgress);
+    }
+  }
+
   // ---------- Result & Long Scroll ----------
   private buildDuelSummary(
     localStats: ScoreStats,
@@ -1944,8 +2251,37 @@ export class InkAndBeatApp {
     const opp = this.mp.opponent;
     this.lastDuelOpponentSig = opp ? `${opp.playerId}:${opp.finished}:${opp.stats.score}` : '';
 
+    const storyStage = this.activeStoryStage;
+    let storyContinueLabel: string | undefined;
+    if (storyStage) {
+      const spec = STORY_CHAPTERS.find((c) => c.id === storyStage.chapterId);
+      const pickedBranch =
+        stats.chosenBranches?.[0] ??
+        getDefaultBranchForChapter(storyStage.chapterId, this.storyProgress)?.id ??
+        null;
+      this.storyProgress = completeStoryChapter(this.storyProgress, storyStage.chapterId, {
+        chosenBranchId: pickedBranch,
+        grade: stats.grade,
+        score: stats.score,
+        accuracy: stats.accuracy,
+      });
+      this.syncStoryProgressViews();
+      this.pendingStoryPost = {
+        chapterId: storyStage.chapterId,
+        context: {
+          branchId: pickedBranch,
+          grade: stats.grade,
+          accuracy: stats.accuracy,
+          isFullCombo: stats.isFullCombo,
+          isAllPerfect: stats.isAllPerfect,
+        },
+      };
+      storyContinueLabel = spec ? `继续剧情 · 第${spec.numeral}章后篇 ▸` : '继续剧情 ▸';
+    }
+
     const options: ResultDisplayOptions = {
-      mode: 'standard',
+      mode: storyStage ? 'story' : 'standard',
+      storyContinueLabel,
       gameMode: this.activeRun.mode,
       sealText: this.sealText,
       critiqueTitle: critique.title,
@@ -2080,6 +2416,8 @@ export class InkAndBeatApp {
   private async openEditor(refreshChart: boolean): Promise<void> {
     this.startSeq += 1;
     this.editorPlaySeq += 1;
+    this.activeStoryStage = null;
+    this.pendingStoryPost = null;
     this.playUiSfx();
     this.editorView.setError(null);
     this.audio.stop();
@@ -2258,13 +2596,15 @@ export class InkAndBeatApp {
   }
 
   private handlePointerGesture(gesture: PointerGesture): void {
-    if (this.phase !== 'playing' || !this.engine || this.tutorialSession !== null) return;
+    if (this.phase !== 'playing' || !this.engine) return;
     const events = this.engine.handlePointerAction(gesture, this.audio.getSongTimeMs());
     this.processEngineEvents(events);
   }
 
   private handleOverdriveClick(): void {
-    if (this.phase !== 'playing' || !this.engine || this.tutorialSession !== null) return;
+    if (this.phase !== 'playing' || !this.engine) return;
+    const tutStep = this.tutorialSession ? TUTORIAL_STEPS[this.tutorialSession.stepIndex] : null;
+    if (this.tutorialSession !== null && !tutStep?.enableOverdrive) return;
     const events = this.engine.handlePointerAction(
       { kind: 'overdrive' },
       this.audio.getSongTimeMs(),
@@ -2295,7 +2635,11 @@ export class InkAndBeatApp {
           break;
         case 'overdriveStart':
           this.applyTheme(ev.theme);
-          this.hudView.showBanner('破境 · 境转！', 'overdrive');
+          this.hudView.showBanner(
+            ev.theme === 'glitch' ? '破境 · 星虹共鸣！' : '破境 · 墨韵流光！',
+            'overdrive',
+          );
+          this.hudView.triggerOverdriveCutin(ev.theme);
           break;
         case 'overdriveEnd':
           this.applyTheme(ev.theme);
@@ -2426,7 +2770,12 @@ export class InkAndBeatApp {
       const songTimeMs =
         isPlaying || this.audio.isPaused() ? this.audio.getSongTimeMs() : this.editorSeekMs;
       this.editorView.setPlaybackState(isPlaying, songTimeMs);
-    } else if (this.phase === 'menu' || this.phase === 'result' || this.phase === 'tutorial') {
+    } else if (
+      this.phase === 'menu' ||
+      this.phase === 'result' ||
+      this.phase === 'tutorial' ||
+      this.phase === 'story'
+    ) {
       const idleTheme = this.phase === 'menu' ? this.previewTheme : this.currentTheme;
       this.renderer.renderIdle(nowMs, idleTheme);
     } else if (this.phase === 'playing' && this.engine) {
@@ -2437,22 +2786,20 @@ export class InkAndBeatApp {
         const snapshot = this.engine.getSnapshot(songTimeMs);
         this.lastSnapshot = snapshot;
 
-        if (this.tutorialSession === null) {
-          this.renderer.setPointerTrails(this.pointer.getActiveTrails());
-          const ink = snapshot.ink;
-          if (ink) {
-            if (Math.abs(ink.dryInk - this.lastDryInk) > 0.005) {
-              this.lastDryInk = ink.dryInk;
-              this.audio.setDryInk(ink.dryInk);
-            }
-            if (ink.overdriveActive !== this.lastOverdrive) {
-              this.lastOverdrive = ink.overdriveActive;
-              this.audio.setOverdrive(ink.overdriveActive);
-            }
+        this.renderer.setPointerTrails(this.pointer.getActiveTrails());
+        const ink = snapshot.ink;
+        if (ink) {
+          if (this.tutorialSession === null && Math.abs(ink.dryInk - this.lastDryInk) > 0.005) {
+            this.lastDryInk = ink.dryInk;
+            this.audio.setDryInk(ink.dryInk);
           }
-          if (this.activeRun.mode === 'duel' && this.mp.connected) {
-            this.mp.broadcastScore(snapshot.stats, songTimeMs, false);
+          if (ink.overdriveActive !== this.lastOverdrive) {
+            this.lastOverdrive = ink.overdriveActive;
+            this.audio.setOverdrive(ink.overdriveActive);
           }
+        }
+        if (this.tutorialSession === null && this.activeRun.mode === 'duel' && this.mp.connected) {
+          this.mp.broadcastScore(snapshot.stats, songTimeMs, false);
         }
 
         this.hudView.update(snapshot);
@@ -2484,8 +2831,14 @@ export class InkAndBeatApp {
     (window as WindowWithDebug).__inkAndBeat = {
       startDemo: () => this.startDemo(),
       startTutorial: (stepIndex?: number) => this.startTutorial(stepIndex),
+      openStory: (chapterId?: StoryChapterId) => this.openStory(chapterId),
       seek: (ms: number) => this.seek(ms),
       setAutoplay: (on: boolean) => this.setAutoplay(on),
+      triggerCutin: (theme?: ThemeId) => {
+        const target = theme ?? this.currentTheme;
+        this.hudView.setVisible(true);
+        this.hudView.triggerOverdriveCutin(target, 2400);
+      },
       getState: () => ({
         phase: this.phase,
         theme: this.currentTheme,

@@ -1,8 +1,9 @@
 import type { DifficultyTier, GameMode, SynthTrackId, ThemeId } from '../chart';
 import { MODIFIERS, MODIFIER_MAP, resolveModifierEffects } from '../engine';
 import type { ModifierId, ModifierSpec } from '../engine';
+import { DIVA_LINES, DIVA_PROFILE, getSongVisual } from './divaAssets';
 
-export type MenuDifficulty = 'normal' | 'master';
+export type MenuDifficulty = 'easy' | 'normal' | 'master';
 export type MenuTab = 'songs' | 'local' | 'settings';
 
 export interface MenuSongItem {
@@ -54,6 +55,7 @@ export interface MenuInitialState {
   recordSupported?: boolean;
   recordPv?: boolean;
   multiplayer?: MenuMultiplayerStatus;
+  storyBadge?: { text: string; completed: boolean };
 }
 
 export interface MenuCallbacks {
@@ -70,6 +72,7 @@ export interface MenuCallbacks {
 
   // Extended optional callbacks for Wave 3 integration (backwards-compatible with v1 app.ts)
   onSongChange?: (songId: string) => void;
+  onSongPreview?: (id: SynthTrackId | null) => void;
   onDifficultyChange?: (difficulty: MenuDifficulty) => void;
   onModeChange?: (mode: GameMode) => void;
   onModifiersChange?: (modifiers: ModifierId[]) => void;
@@ -80,6 +83,8 @@ export interface MenuCallbacks {
   onOpenKeybinds?: () => void;
   onOpenEditor?: () => void;
   onOpenMultiplayer?: () => void;
+  onStartStory?: () => void;
+  onDivaPoke?: () => void;
 }
 
 const DEFAULT_SONGS: readonly MenuSongItem[] = [
@@ -87,34 +92,34 @@ const DEFAULT_SONGS: readonly MenuSongItem[] = [
     id: 'moren',
     synthTrackId: 'moren',
     title: '墨刃惊鸿',
-    subtitle: '水墨 ⇄ 霓虹',
+    subtitle: '筝笛流行',
     bpm: 128,
     durationMs: 46000,
     tag: '演武 · 经典',
     initialTheme: 'ink',
-    difficulties: ['normal', 'master'],
+    difficulties: ['easy', 'normal', 'master'],
   },
   {
     id: 'chixia',
     synthTrackId: 'chixia',
     title: '赤霞戏梦',
-    subtitle: '戏腔 / 分歧',
+    subtitle: '弦乐叙事',
     bpm: 112,
     durationMs: 52500,
     tag: '戏韵 · 择字',
     initialTheme: 'ink',
-    difficulties: ['normal', 'master'],
+    difficulties: ['easy', 'normal', 'master'],
   },
   {
     id: 'saibo',
     synthTrackId: 'saibo',
     title: '赛博残卷',
-    subtitle: '故障 / 高速',
+    subtitle: '霓虹碎拍',
     bpm: 142,
     durationMs: 41600,
     tag: '霓虹 · 疾走',
     initialTheme: 'glitch',
-    difficulties: ['normal', 'master'],
+    difficulties: ['easy', 'normal', 'master'],
   },
 ];
 
@@ -146,6 +151,7 @@ const MODE_SHORT_LABEL: Readonly<Record<GameMode, string>> = {
 };
 
 const DIFFICULTY_LABEL: Readonly<Record<MenuDifficulty, string>> = {
+  easy: '入门',
   normal: '标准',
   master: '大师',
 };
@@ -202,9 +208,22 @@ export class MenuView {
   private tutorialCompleted = false;
   private tutorialLoading = false;
   private hoveredModifierId: ModifierId | null = null;
+  private previewTheme: ThemeId = 'ink';
+  private divaLineIdx = 0;
+  private divaPokeTimer: number | null = null;
 
   private readonly themeInkBtn: HTMLButtonElement;
   private readonly themeGlitchBtn: HTMLButtonElement;
+  private readonly divaStageEl: HTMLElement;
+  private readonly divaSpriteBtn: HTMLButtonElement;
+  private readonly divaBubbleTextEl: HTMLElement;
+  private readonly divaFormEl: HTMLElement;
+  private readonly previewBtn: HTMLButtonElement;
+  private readonly jacketHeroImgEl: HTMLImageElement;
+  private readonly jacketHeroTitleEl: HTMLElement;
+  private readonly jacketHeroVoiceEl: HTMLElement;
+  private readonly jacketHeroBadgeEl: HTMLElement;
+  private readonly jacketHeroMetaEl: HTMLElement;
   private readonly modGridEl: HTMLElement;
   private readonly modMultEl: HTMLElement;
   private readonly modClearBtn: HTMLButtonElement;
@@ -225,6 +244,7 @@ export class MenuView {
   private readonly modeContextEl: HTMLElement;
   private readonly songListEl: HTMLElement;
   private readonly songButtons = new Map<string, HTMLButtonElement>();
+  private readonly diffEasyBtn: HTMLButtonElement;
   private readonly diffNormalBtn: HTMLButtonElement;
   private readonly diffMasterBtn: HTMLButtonElement;
   private readonly demoBtn: HTMLButtonElement;
@@ -232,6 +252,8 @@ export class MenuView {
   private readonly demoTitleEl: HTMLElement;
   private readonly demoMetaEl: HTMLElement;
   private readonly demoActionEl: HTMLElement;
+  private readonly storyBtn: HTMLButtonElement;
+  private readonly storyBadgeEl: HTMLElement;
   private readonly tutorialBtn: HTMLButtonElement;
   private readonly tutorialBadgeEl: HTMLElement;
   private readonly tutorialActionEl: HTMLElement;
@@ -302,19 +324,21 @@ export class MenuView {
     this.recordSupported = initial.recordSupported ?? false;
     this.recordPv = this.recordSupported && Boolean(initial.recordPv);
     this.mpStatus = initial.multiplayer ? { ...initial.multiplayer } : { connected: false };
+    this.previewTheme = initial.theme;
 
     this.el = document.createElement('section');
     this.el.className = 'screen menu-screen';
     this.el.setAttribute('aria-label', '主界面');
 
     this.el.innerHTML = `
-      <span class="menu-colophon" aria-hidden="true">以字为谱 · 踏墨成声</span>
+      <span class="menu-colophon" aria-hidden="true">墨璃乐集 · 以字为谱 · 踏墨成声</span>
 
       <div class="menu-grid">
         <div class="menu-showcase">
           <div class="menu-eyebrow">
             <span class="menu-eyebrow-rule" aria-hidden="true"></span>
-            <span>VOL.02 · KINETIC LYRIC PV</span>
+            <span class="menu-eyebrow-chip">CN-V5</span>
+            <span>MOLI VOICEBANK · KINETIC LYRIC PV</span>
           </div>
 
           <div class="menu-title-lockup">
@@ -322,19 +346,19 @@ export class MenuView {
               <h1 class="menu-title">字里行间</h1>
               <span class="menu-seal" aria-label="墨律印章">墨律</span>
             </div>
-            <div class="menu-subtitle-en">INK &amp; BEAT</div>
-            <p class="menu-tagline">动态歌词 PV 演出音游 · 汉字即音符 · 键盘 / 触控双持</p>
+            <div class="menu-subtitle-en">INK &amp; BEAT // 中V动态歌词演出音游</div>
+            <p class="menu-tagline">虚拟歌姬 <strong>墨璃 MOLI</strong> 领奏 · 汉字即音符 · 键盘 / 触控双持</p>
           </div>
 
           <div class="menu-showcase-bar">
-            <div class="theme-switcher" role="group" aria-label="舞台主题预览">
+            <div class="theme-switcher" role="group" aria-label="舞台主题与歌姬形态预览">
               <button type="button" class="theme-btn" data-theme-opt="ink" aria-pressed="true">
                 <span class="theme-dot theme-dot--ink" aria-hidden="true"></span>
-                <span>水墨戏台</span>
+                <span>水墨流光</span>
               </button>
               <button type="button" class="theme-btn" data-theme-opt="glitch" aria-pressed="false">
                 <span class="theme-dot theme-dot--glitch" aria-hidden="true"></span>
-                <span>故障霓虹</span>
+                <span>星虹电墨</span>
               </button>
             </div>
           </div>
@@ -387,6 +411,46 @@ export class MenuView {
           </div>
         </div>
 
+        <div class="menu-diva-stage" data-role="diva-stage" data-form="ink" aria-label="虚拟歌姬墨璃看板">
+          <div class="diva-aura" aria-hidden="true"></div>
+          <div class="diva-ring" aria-hidden="true"></div>
+          <div class="diva-sparkles" aria-hidden="true">
+            <span class="diva-star diva-star--1">✦</span>
+            <span class="diva-star diva-star--2">♪</span>
+            <span class="diva-star diva-star--3">✦</span>
+            <span class="diva-star diva-star--4">♫</span>
+          </div>
+
+          <div class="diva-bubble" role="status" aria-live="polite">
+            <span class="diva-bubble-tag">♪ 墨璃</span>
+            <span class="diva-bubble-text" data-role="diva-bubble-text">${DIVA_LINES.ink[0]}</span>
+          </div>
+
+          <button type="button" class="diva-sprite-btn" data-role="diva-sprite-btn" title="轻戳墨璃触发互动台词♪">
+            <img
+              class="diva-sprite diva-sprite--ink"
+              src="${DIVA_PROFILE.sprites.ink}"
+              alt="虚拟歌姬墨璃 · 水墨流光形态"
+              draggable="false"
+            />
+            <img
+              class="diva-sprite diva-sprite--glitch"
+              src="${DIVA_PROFILE.sprites.glitch}"
+              alt="虚拟歌姬墨璃 · 星虹歌姬形态"
+              draggable="false"
+            />
+          </button>
+
+          <div class="diva-nameplate">
+            <span class="diva-nameplate-id">${DIVA_PROFILE.voicebankId}</span>
+            <span class="diva-nameplate-main">
+              <strong>${DIVA_PROFILE.name}</strong>
+              <span class="diva-nameplate-en">${DIVA_PROFILE.romaji}</span>
+            </span>
+            <span class="diva-nameplate-form" data-role="diva-form">${DIVA_PROFILE.inkFormTitle}</span>
+          </div>
+        </div>
+
         <aside class="editorial-card menu-panel" aria-label="曲目与设置">
           <span class="card-corners" aria-hidden="true"></span>
 
@@ -412,11 +476,34 @@ export class MenuView {
               <div class="mode-selector" role="group" aria-label="游戏模式" data-role="mode-selector"></div>
               <div class="mode-context" data-role="mode-context" hidden></div>
 
+              <div class="song-jacket-hero" data-role="song-jacket-hero">
+                <div class="song-jacket-art-wrap">
+                  <img
+                    class="song-jacket-hero-img"
+                    data-role="jacket-hero-img"
+                    src="${getSongVisual('moren').jacket}"
+                    alt="当前曲目封面"
+                    draggable="false"
+                  />
+                  <span class="song-jacket-shine" aria-hidden="true"></span>
+                </div>
+                <div class="song-jacket-hero-info">
+                  <div class="song-jacket-hero-top">
+                    <span class="song-jacket-badge" data-role="jacket-hero-badge">${getSongVisual('moren').genreBadge}</span>
+                    <span class="song-jacket-voice" data-role="jacket-hero-voice">${getSongVisual('moren').voicebank}</span>
+                  </div>
+                  <div class="song-jacket-hero-title" data-role="jacket-hero-title">《墨刃惊鸿》</div>
+                  <div class="song-jacket-hero-meta" data-role="jacket-hero-meta">128 BPM · 0:46 · 筝笛流行</div>
+                </div>
+                <button type="button" class="song-preview" data-role="song-preview" data-state="idle" aria-live="polite">试听</button>
+              </div>
+
               <div class="song-list" data-role="song-list" role="listbox" aria-label="内置曲目"></div>
 
               <div class="diff-row">
                 <span class="diff-label">谱面难度</span>
                 <div class="diff-switcher" role="group" aria-label="难度选择">
+                  <button type="button" class="diff-pill" data-diff="easy" aria-pressed="false">入门</button>
                   <button type="button" class="diff-pill is-active" data-diff="normal" aria-pressed="true">标准</button>
                   <button type="button" class="diff-pill" data-diff="master" aria-pressed="false">大师</button>
                 </div>
@@ -424,11 +511,22 @@ export class MenuView {
 
               <button type="button" class="demo-cta" data-role="start-demo">
                 <div class="demo-cta-info">
-                  <span class="demo-cta-kicker" data-role="demo-kicker">WEB AUDIO SYNTH · 演武</span>
+                  <span class="demo-cta-kicker" data-role="demo-kicker">INK &amp; BEAT OST · 演武</span>
                   <span class="demo-cta-title" data-role="demo-title">《墨刃惊鸿》</span>
                   <span class="demo-cta-meta" data-role="demo-meta">128 BPM · 0:46 · 标准 · 单人</span>
                 </div>
                 <span class="demo-cta-action" data-role="demo-action">开始演奏 ▸</span>
+              </button>
+
+              <button type="button" class="story-cta" data-role="start-story">
+                <div class="story-cta-info">
+                  <div class="story-cta-head">
+                    <span class="story-cta-title">剧情模式 · 《墨韵双境录》</span>
+                    <span class="story-cta-badge" data-role="story-badge">双境物语 · NEW</span>
+                  </div>
+                  <span class="story-cta-meta">AVG 对话演出 · 串联三曲择字分歧 · 3 结局专属绘卷</span>
+                </div>
+                <span class="story-cta-action">开启物语 ▸</span>
               </button>
 
               <button type="button" class="tutorial-cta" data-role="start-tutorial">
@@ -437,7 +535,7 @@ export class MenuView {
                     <span class="tutorial-cta-title">新手教程 · 《初墨试笔》</span>
                     <span class="tutorial-cta-badge" data-role="tutorial-badge">初次推荐</span>
                   </div>
-                  <span class="tutorial-cta-meta">6 节互动练习 · 落印 / 重音 / 行草 / 词眼 / 连打</span>
+                  <span class="tutorial-cta-meta">9 节全机制互动 · 折笔 / 滑调 / 合拆 / 顿笔 / 蓄力 / 勘误 / 破境</span>
                 </div>
                 <span class="tutorial-cta-action" data-role="tutorial-action">开始教程 ▸</span>
               </button>
@@ -555,7 +653,7 @@ export class MenuView {
                   <div class="control-block">
                     <div class="control-head">
                       <label class="control-title" for="menu-sfx-vol">打击音</label>
-                      <span class="volume-val" data-role="sfx-val">78%</span>
+                      <span class="volume-val" data-role="sfx-val">50%</span>
                     </div>
                     <input
                       id="menu-sfx-vol"
@@ -564,7 +662,7 @@ export class MenuView {
                       min="0"
                       max="100"
                       step="1"
-                      value="78"
+                      value="50"
                     />
                   </div>
                 </div>
@@ -598,6 +696,16 @@ export class MenuView {
 
     this.themeInkBtn = this.query<HTMLButtonElement>('[data-theme-opt="ink"]');
     this.themeGlitchBtn = this.query<HTMLButtonElement>('[data-theme-opt="glitch"]');
+    this.divaStageEl = this.query<HTMLElement>('[data-role="diva-stage"]');
+    this.divaSpriteBtn = this.query<HTMLButtonElement>('[data-role="diva-sprite-btn"]');
+    this.divaBubbleTextEl = this.query<HTMLElement>('[data-role="diva-bubble-text"]');
+    this.divaFormEl = this.query<HTMLElement>('[data-role="diva-form"]');
+    this.previewBtn = this.query<HTMLButtonElement>('[data-role="song-preview"]');
+    this.jacketHeroImgEl = this.query<HTMLImageElement>('[data-role="jacket-hero-img"]');
+    this.jacketHeroTitleEl = this.query<HTMLElement>('[data-role="jacket-hero-title"]');
+    this.jacketHeroVoiceEl = this.query<HTMLElement>('[data-role="jacket-hero-voice"]');
+    this.jacketHeroBadgeEl = this.query<HTMLElement>('[data-role="jacket-hero-badge"]');
+    this.jacketHeroMetaEl = this.query<HTMLElement>('[data-role="jacket-hero-meta"]');
     this.modGridEl = this.query<HTMLElement>('[data-role="mod-grid"]');
     this.modMultEl = this.query<HTMLElement>('[data-role="mod-mult"]');
     this.modClearBtn = this.query<HTMLButtonElement>('[data-role="mod-clear"]');
@@ -646,6 +754,7 @@ export class MenuView {
 
     this.modeContextEl = this.query<HTMLElement>('[data-role="mode-context"]');
     this.songListEl = this.query<HTMLElement>('[data-role="song-list"]');
+    this.diffEasyBtn = this.query<HTMLButtonElement>('[data-diff="easy"]');
     this.diffNormalBtn = this.query<HTMLButtonElement>('[data-diff="normal"]');
     this.diffMasterBtn = this.query<HTMLButtonElement>('[data-diff="master"]');
     this.demoBtn = this.query<HTMLButtonElement>('[data-role="start-demo"]');
@@ -653,6 +762,8 @@ export class MenuView {
     this.demoTitleEl = this.query<HTMLElement>('[data-role="demo-title"]');
     this.demoMetaEl = this.query<HTMLElement>('[data-role="demo-meta"]');
     this.demoActionEl = this.query<HTMLElement>('[data-role="demo-action"]');
+    this.storyBtn = this.query<HTMLButtonElement>('[data-role="start-story"]');
+    this.storyBadgeEl = this.query<HTMLElement>('[data-role="story-badge"]');
     this.tutorialBtn = this.query<HTMLButtonElement>('[data-role="start-tutorial"]');
     this.tutorialBadgeEl = this.query<HTMLElement>('[data-role="tutorial-badge"]');
     this.tutorialActionEl = this.query<HTMLElement>('[data-role="tutorial-action"]');
@@ -686,6 +797,7 @@ export class MenuView {
     this.keybindsBtn = this.query<HTMLButtonElement>('[data-role="open-keybinds"]');
     this.editorBtn = this.query<HTMLButtonElement>('[data-role="open-editor"]');
 
+    this.setPreviewState('idle');
     this.buildModifierStamps();
     this.renderSongList();
     this.setPreviewTheme(initial.theme);
@@ -695,6 +807,10 @@ export class MenuView {
     this.beatSnapCheckbox.checked = this.beatSnap;
     this.autoSwitchCheckbox.checked = initial.autoSwitchTheme;
     this.setTutorialCompleted(initial.tutorialCompleted);
+    if (initial.storyBadge) {
+      this.setStoryBadge(initial.storyBadge.text, initial.storyBadge.completed);
+    }
+    this.storyBtn.hidden = !callbacks.onStartStory;
     this.refreshModifiersUI();
     this.refreshModeUI();
     this.refreshDifficultyUI();
@@ -715,6 +831,10 @@ export class MenuView {
       this.callbacks.onThemeChange('glitch');
     });
 
+    this.divaSpriteBtn.addEventListener('click', () => {
+      this.pokeDiva();
+    });
+
     this.modClearBtn.addEventListener('click', () => {
       if (this.selectedModifiers.size === 0) return;
       this.selectedModifiers.clear();
@@ -723,8 +843,15 @@ export class MenuView {
       this.callbacks.onModifiersChange?.([]);
     });
 
+    this.diffEasyBtn.addEventListener('click', () => this.selectDifficulty('easy'));
     this.diffNormalBtn.addEventListener('click', () => this.selectDifficulty('normal'));
     this.diffMasterBtn.addEventListener('click', () => this.selectDifficulty('master'));
+
+    this.previewBtn.addEventListener('click', () => {
+      const state = this.previewBtn.dataset.state;
+      this.callbacks.onSongPreview?.(state === 'playing' || state === 'loading'
+        ? null : this.getSelectedSong().synthTrackId ?? null);
+    });
 
     this.demoBtn.addEventListener('click', () => {
       this.demoBtn.blur();
@@ -733,6 +860,11 @@ export class MenuView {
         return;
       }
       this.callbacks.onStartDemo(this.getSelection());
+    });
+
+    this.storyBtn.addEventListener('click', () => {
+      this.storyBtn.blur();
+      this.callbacks.onStartStory?.();
     });
 
     this.tutorialBtn.addEventListener('click', () => {
@@ -1001,9 +1133,19 @@ export class MenuView {
         btn.dataset.songTheme = song.initialTheme;
       }
 
-      const idxEl = document.createElement('span');
-      idxEl.className = 'song-item-index';
-      idxEl.textContent = String(index + 1).padStart(2, '0');
+      const visual = getSongVisual(song.id);
+
+      const thumbWrap = document.createElement('span');
+      thumbWrap.className = 'song-item-thumb-wrap';
+      const thumbImg = document.createElement('img');
+      thumbImg.className = 'song-item-thumb';
+      thumbImg.src = visual.jacket;
+      thumbImg.alt = '';
+      thumbImg.draggable = false;
+      const idxBadge = document.createElement('span');
+      idxBadge.className = 'song-item-index';
+      idxBadge.textContent = String(index + 1).padStart(2, '0');
+      thumbWrap.append(thumbImg, idxBadge);
 
       const mainEl = document.createElement('span');
       mainEl.className = 'song-item-main';
@@ -1041,7 +1183,7 @@ export class MenuView {
       markEl.setAttribute('aria-hidden', 'true');
       markEl.textContent = '▸';
 
-      btn.append(idxEl, mainEl, markEl);
+      btn.append(thumbWrap, mainEl, markEl);
       btn.addEventListener('click', () => {
         if (this.selectedSongId !== song.id) {
           this.selectedSongId = song.id;
@@ -1049,8 +1191,11 @@ export class MenuView {
           this.refreshSongSelectionUI();
           this.refreshDifficultyUI();
           this.refreshDemoCta();
+          this.sayDivaLine(visual.line, true);
           this.callbacks.onSongChange?.(song.id);
         }
+        // The initially selected song and repeat clicks should also play the chorus.
+        this.callbacks.onSongPreview?.(song.synthTrackId ?? null);
       });
 
       this.songListEl.appendChild(btn);
@@ -1066,6 +1211,43 @@ export class MenuView {
       btn.classList.toggle('is-selected', selected);
       btn.setAttribute('aria-selected', String(selected));
     }
+    const song = this.getSelectedSong();
+    const visual = getSongVisual(song.id);
+    this.previewBtn.hidden = !song.synthTrackId || !this.callbacks.onSongPreview;
+    this.jacketHeroImgEl.src = visual.jacket;
+    this.jacketHeroImgEl.alt = `《${song.title}》曲绘封面`;
+    this.jacketHeroBadgeEl.textContent = visual.genreBadge;
+    this.jacketHeroVoiceEl.textContent = song.artist || visual.voicebank;
+    this.jacketHeroTitleEl.textContent = `《${song.title}》`;
+    const metaParts = [`${Math.round(song.bpm)} BPM`, formatDurationShort(song.durationMs)];
+    if (song.subtitle) {
+      const cleaned = stripDuplicateBpm(song.subtitle);
+      if (cleaned) metaParts.push(cleaned);
+    }
+    this.jacketHeroMetaEl.textContent = metaParts.join(' · ');
+  }
+
+  private sayDivaLine(text: string, bounce = false): void {
+    this.divaBubbleTextEl.textContent = text;
+    if (bounce) {
+      this.divaStageEl.classList.remove('is-poked');
+      void this.divaStageEl.offsetWidth;
+      this.divaStageEl.classList.add('is-poked');
+      if (this.divaPokeTimer !== null) {
+        window.clearTimeout(this.divaPokeTimer);
+      }
+      this.divaPokeTimer = window.setTimeout(() => {
+        this.divaPokeTimer = null;
+        this.divaStageEl.classList.remove('is-poked');
+      }, 540);
+    }
+  }
+
+  private pokeDiva(): void {
+    const lines = DIVA_LINES[this.previewTheme];
+    this.divaLineIdx = (this.divaLineIdx + 1) % lines.length;
+    this.sayDivaLine(lines[this.divaLineIdx]!, true);
+    this.callbacks.onDivaPoke?.();
   }
 
   private getSelectedSong(): MenuSongItem {
@@ -1091,11 +1273,15 @@ export class MenuView {
 
   private refreshDifficultyUI(): void {
     const allowed = this.getSelectedSong()?.difficulties;
+    const canEasy = !allowed || allowed.length === 0 || allowed.includes('easy');
     const canNormal = !allowed || allowed.length === 0 || allowed.includes('normal');
     const canMaster = !allowed || allowed.length === 0 || allowed.includes('master');
 
+    this.diffEasyBtn.disabled = !canEasy;
     this.diffNormalBtn.disabled = !canNormal;
     this.diffMasterBtn.disabled = !canMaster;
+    this.diffEasyBtn.classList.toggle('is-active', this.difficulty === 'easy');
+    this.diffEasyBtn.setAttribute('aria-pressed', String(this.difficulty === 'easy'));
     this.diffNormalBtn.classList.toggle('is-active', this.difficulty === 'normal');
     this.diffNormalBtn.setAttribute('aria-pressed', String(this.difficulty === 'normal'));
     this.diffMasterBtn.classList.toggle('is-active', this.difficulty === 'master');
@@ -1253,7 +1439,7 @@ export class MenuView {
       }
       this.demoMetaEl.textContent = metaParts.join(' · ');
     } else {
-      const kickerParts = ['WEB AUDIO SYNTH'];
+      const kickerParts = ['INK & BEAT OST'];
       if (song.tag) kickerParts.push(song.tag);
       this.demoKickerEl.textContent = kickerParts.join(' · ');
       this.demoTitleEl.textContent = `《${song.title}》`;
@@ -1271,7 +1457,7 @@ export class MenuView {
     }
 
     if (this.demoLoading) {
-      this.demoActionEl.textContent = '合成中…';
+      this.demoActionEl.textContent = '加载中…';
     } else if (this.mode === 'duel' && !this.mpStatus.connected && this.callbacks.onOpenMultiplayer) {
       this.demoActionEl.textContent = '斗诗大厅 ▸';
     } else if (this.mode === 'duel') {
@@ -1285,7 +1471,18 @@ export class MenuView {
     this.el.hidden = !visible;
   }
 
+  public setPreviewState(state: 'idle' | 'loading' | 'playing' | 'error', durationSec = 0): void {
+    const labels = { idle: '试听', loading: '加载中', playing: '停止', error: '重试' };
+    const hints = { idle: '试听副歌', loading: '取消加载', playing: '停止试听', error: '试听失败，点击重试' };
+    this.previewBtn.dataset.state = state;
+    this.previewBtn.textContent = labels[state];
+    this.previewBtn.title = hints[state];
+    this.previewBtn.setAttribute('aria-label', hints[state]);
+    this.previewBtn.style.setProperty('--preview-duration', `${durationSec}s`);
+  }
+
   public setActiveTab(tab: MenuTab): void {
+    if (this.activeTab === 'songs' && tab !== 'songs') this.callbacks.onSongPreview?.(null);
     this.activeTab = tab;
     for (const [id, btn] of this.tabButtons) {
       const active = id === tab;
@@ -1313,6 +1510,7 @@ export class MenuView {
   }
 
   public setSongs(songs: readonly MenuSongItem[], selectedSongId?: string): void {
+    this.callbacks.onSongPreview?.(null);
     this.songs = songs.length > 0 ? songs.map((s) => ({ ...s })) : [...DEFAULT_SONGS];
     if (selectedSongId && this.songs.some((s) => s.id === selectedSongId)) {
       this.selectedSongId = selectedSongId;
@@ -1327,6 +1525,7 @@ export class MenuView {
 
   public setSelection(partial: Partial<MenuSelection>): void {
     if (partial.songId && this.songs.some((s) => s.id === partial.songId)) {
+      if (partial.songId !== this.selectedSongId) this.callbacks.onSongPreview?.(null);
       this.selectedSongId = partial.songId;
       this.refreshSongSelectionUI();
     }
@@ -1450,11 +1649,19 @@ export class MenuView {
   }
 
   public setPreviewTheme(theme: ThemeId): void {
+    const changed = this.previewTheme !== theme;
+    this.previewTheme = theme;
     const isInk = theme === 'ink';
     this.themeInkBtn.classList.toggle('is-active', isInk);
     this.themeInkBtn.setAttribute('aria-pressed', String(isInk));
     this.themeGlitchBtn.classList.toggle('is-active', !isInk);
     this.themeGlitchBtn.setAttribute('aria-pressed', String(!isInk));
+    this.divaStageEl.dataset.form = theme;
+    this.divaFormEl.textContent = isInk ? DIVA_PROFILE.inkFormTitle : DIVA_PROFILE.glitchFormTitle;
+    if (changed) {
+      this.divaLineIdx = 0;
+      this.sayDivaLine(DIVA_LINES[theme][0]!, true);
+    }
   }
 
   public setDemoLoading(loading: boolean): void {
@@ -1467,6 +1674,11 @@ export class MenuView {
     this.tutorialLoading = loading;
     this.tutorialBtn.disabled = loading;
     this.refreshTutorialActionLabel();
+  }
+
+  public setStoryBadge(text: string, completed = false): void {
+    this.storyBadgeEl.textContent = text;
+    this.storyBadgeEl.classList.toggle('is-done', completed);
   }
 
   public setTutorialCompleted(completed: boolean): void {

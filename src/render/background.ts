@@ -397,20 +397,27 @@ export class BackgroundRenderer {
     // 1. Cached textured rice paper
     ctx.drawImage(this.paperCanvas, 0, 0, viewW, viewH);
 
-    // 2. Soft beat-reactive warm luminous halo behind center stage
+    // 2. Soft beat-reactive warm luminous halo + Tianyi sky-cyan watercolor glow behind center stage
     const haloR = unit * (0.68 + beatPulse * 0.14 + boostEnergy * 0.12 + od * 0.14);
-    const haloX = viewW * (0.5 - idleFactor * 0.08);
+    const haloX = viewW * (0.5 - idleFactor * 0.02);
     const haloY = viewH * 0.44;
     const halo = ctx.createRadialGradient(haloX, haloY, 0, haloX, haloY, haloR);
-    halo.addColorStop(0, `rgba(255, 251, 242, ${(0.34 + beatPulse * 0.18 + boostEnergy * 0.1).toFixed(3)})`);
+    halo.addColorStop(0, `rgba(255, 252, 246, ${(0.36 + beatPulse * 0.18 + boostEnergy * 0.1).toFixed(3)})`);
     halo.addColorStop(
-      0.55,
+      0.52,
       od > 0
-        ? `rgba(232, 180, 74, ${(0.14 + beatPulse * 0.1 + odPulse * 0.08).toFixed(3)})`
-        : `rgba(232, 198, 146, ${((0.08 + beatPulse * 0.07) * (1 - dry * 0.65)).toFixed(3)})`,
+        ? `rgba(236, 184, 72, ${(0.16 + beatPulse * 0.1 + odPulse * 0.08).toFixed(3)})`
+        : `rgba(76, 201, 255, ${((0.085 + beatPulse * 0.065) * (1 - dry * 0.65)).toFixed(3)})`,
     );
-    halo.addColorStop(1, 'rgba(232, 198, 146, 0)');
+    halo.addColorStop(1, 'rgba(76, 201, 255, 0)');
     ctx.fillStyle = halo;
+    ctx.fillRect(0, 0, viewW, viewH);
+
+    // Delicate anime crimson-sakura mist pool on upper-right for vibrant guochao warmth
+    const pinkPool = ctx.createRadialGradient(viewW * 0.84, viewH * 0.2, 0, viewW * 0.84, viewH * 0.2, unit * 0.56);
+    pinkPool.addColorStop(0, `rgba(230, 57, 70, ${((0.055 + beatPulse * 0.03) * (1 - dry * 0.5)).toFixed(3)})`);
+    pinkPool.addColorStop(1, 'rgba(230, 57, 70, 0)');
+    ctx.fillStyle = pinkPool;
     ctx.fillRect(0, 0, viewW, viewH);
 
     // 3. Subtle poetic ensō (ink-brush circle) breathing behind the stage
@@ -554,8 +561,9 @@ export class BackgroundRenderer {
     ctx.drawImage(this.sealCanvas, sealX, sealY, sealSize, sealSize);
     ctx.restore();
 
-    // 9. Gentle drifting ink/dust motes
+    // 9. Drifting anime starlight, musical notes (♪ ♫), & crimson-cyan petals
     this.renderMotes(ctx, metrics, tSec, false, idleFactor, boostEnergy, od > 0);
+    this.renderAnimePvSparkles(ctx, metrics, tSec, false, idleFactor, beatPulse, boostEnergy, od > 0);
 
     // 10. Subtle parched-paper desaturation wash when dry-ink (枯墨) rises
     if (dry > 0.02) {
@@ -748,8 +756,12 @@ export class BackgroundRenderer {
     ctx.stroke();
     ctx.restore();
 
-    // 8. Rising neon micro-motes
+    // 8. Rising neon micro-motes, anime PV musical sparkles & concert penlight wave
     this.renderMotes(ctx, metrics, tSec, true, idleFactor, boostEnergy, od > 0);
+    this.renderAnimePvSparkles(ctx, metrics, tSec, true, idleFactor, beatPulse, boostEnergy, od > 0);
+    if (idleFactor < 0.45) {
+      this.renderConcertGlowsticks(ctx, metrics, tSec, beatPulse, boostEnergy, od > 0, 1 - idleFactor / 0.45);
+    }
 
     // 9. Reactive beat-pulse neon rim vignette
     const rimA = (0.08 + beatPulse * 0.16 + boostEnergy * 0.12) * (1 - dry * 0.4);
@@ -830,6 +842,129 @@ export class BackgroundRenderer {
         ctx.arc(mx * viewW, my * viewH, m.radius, 0, Math.PI * 2);
         ctx.fill();
       }
+    }
+    ctx.restore();
+  }
+
+  private renderAnimePvSparkles(
+    ctx: CanvasRenderingContext2D,
+    metrics: StageMetrics,
+    tSec: number,
+    isGlitch: boolean,
+    idleFactor: number,
+    beatPulse: number,
+    energy: number,
+    overdrive: boolean,
+  ): void {
+    const { viewW, viewH, unit } = metrics;
+    const count = 14;
+    const symbols = ['✦', '♪', '♫', '✦', '✧', '♪', '✦'];
+    ctx.save();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+
+    for (let i = 0; i < count; i++) {
+      const m = this.motes[(i * 2 + 3) % this.motes.length]!;
+      const xFrac = ((m.nx + tSec * (m.speedX * 1.15 - 0.0025) + Math.sin(tSec * 0.7 + m.phase) * 0.018) % 1 + 1) % 1;
+      const yFrac = ((m.ny + tSec * (isGlitch ? m.speedY * 1.45 : -m.speedY * 0.72)) % 1 + 1) % 1;
+      const x = xFrac * viewW;
+      const y = yFrac * viewH;
+      const twinkle = 0.45 + 0.55 * Math.sin(tSec * 2.8 + m.phase * 1.7);
+      const baseA = lerp(0.14, 0.28, idleFactor) + beatPulse * 0.09 + energy * 0.06 + (overdrive ? 0.12 : 0);
+      const alpha = clamp(baseA * twinkle, 0.04, isGlitch ? 0.52 : 0.36);
+
+      if (!isGlitch && i % 3 === 0) {
+        // Delicate drifting crimson-sakura / cyan watercolor petal
+        const rx = clamp(unit * 0.0085, 4, 7.5);
+        const ry = rx * 0.52;
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.rotate(tSec * (0.9 + (i % 3) * 0.3) + m.phase);
+        ctx.fillStyle =
+          i % 6 === 0
+            ? `rgba(76, 201, 255, ${(alpha * 0.85).toFixed(3)})`
+            : `rgba(226, 54, 60, ${(alpha * 0.82).toFixed(3)})`;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+        continue;
+      }
+
+      const sym = symbols[i % symbols.length]!;
+      const size = clamp((sym === '✦' || sym === '✧' ? 13 : 16) * (unit / 680) * (0.85 + (i % 3) * 0.2), 10, 21);
+      ctx.font = makeFont(700, size, FONT_SANS_CN);
+      if (isGlitch) {
+        ctx.fillStyle =
+          i % 4 === 0
+            ? `rgba(157, 107, 255, ${alpha.toFixed(3)})`
+            : i % 4 === 1
+              ? `rgba(61, 242, 255, ${alpha.toFixed(3)})`
+              : i % 4 === 2
+                ? `rgba(255, 62, 138, ${alpha.toFixed(3)})`
+                : `rgba(255, 225, 92, ${alpha.toFixed(3)})`;
+      } else {
+        ctx.fillStyle =
+          overdrive || i % 4 === 0
+            ? `rgba(212, 146, 30, ${alpha.toFixed(3)})`
+            : i % 2 === 0
+              ? `rgba(46, 167, 224, ${alpha.toFixed(3)})`
+              : `rgba(226, 54, 60, ${(alpha * 0.85).toFixed(3)})`;
+      }
+      ctx.fillText(sym, x, y);
+    }
+    ctx.restore();
+  }
+
+  private renderConcertGlowsticks(
+    ctx: CanvasRenderingContext2D,
+    metrics: StageMetrics,
+    tSec: number,
+    beatPulse: number,
+    energy: number,
+    overdrive: boolean,
+    visibility: number,
+  ): void {
+    const { viewW, viewH, unit } = metrics;
+    const count = 22;
+    const baseY = viewH + 4;
+    const stickLen = clamp(unit * (0.056 + beatPulse * 0.014 + (overdrive ? 0.018 : 0)), 22, 46);
+    const baseA = (0.14 + beatPulse * 0.14 + energy * 0.08 + (overdrive ? 0.14 : 0)) * visibility;
+
+    ctx.save();
+    ctx.lineCap = 'round';
+    for (let i = 0; i < count; i++) {
+      const frac = (i + 0.5) / count;
+      const x = frac * viewW;
+      // Leave center area slightly softer so key dock remains ultra crisp
+      const centerDist = Math.abs(frac - 0.5) * 2;
+      const edgeWeight = lerp(0.45, 1.0, clamp(centerDist * 1.15, 0, 1));
+      const sway = Math.sin(tSec * 4.4 + i * 0.55) * (0.28 + beatPulse * 0.12);
+      const len = stickLen * (0.78 + (i % 3) * 0.13) * edgeWeight;
+      const tipX = x + Math.sin(sway) * len;
+      const tipY = baseY - Math.cos(sway) * len;
+
+      const color =
+        i % 3 === 0
+          ? `rgba(61, 242, 255, ${(baseA * edgeWeight).toFixed(3)})`
+          : i % 3 === 1
+            ? `rgba(255, 62, 138, ${(baseA * edgeWeight).toFixed(3)})`
+            : `rgba(157, 107, 255, ${(baseA * edgeWeight).toFixed(3)})`;
+
+      ctx.strokeStyle = color;
+      ctx.lineWidth = overdrive ? 4.2 : 3.2;
+      ctx.beginPath();
+      ctx.moveTo(x, baseY);
+      ctx.lineTo(tipX, tipY);
+      ctx.stroke();
+
+      // Tiny luminous glow tip
+      ctx.fillStyle = overdrive
+        ? `rgba(255, 225, 92, ${(baseA * edgeWeight * 1.15).toFixed(3)})`
+        : color;
+      ctx.beginPath();
+      ctx.arc(tipX, tipY, overdrive ? 3.2 : 2.3, 0, Math.PI * 2);
+      ctx.fill();
     }
     ctx.restore();
   }

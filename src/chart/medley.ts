@@ -1,7 +1,7 @@
 import { getDailyFeihuaChar, matchesFeihualing } from './chineseDict';
 import { CHIXIA_BPM, SAIBO_BPM, createBuiltInChart } from './extraCharts';
 import { DEMO_BPM } from './demoChart';
-import type { ChartData, ChartEvent, ChartNote, SynthTrackId, ThemeId } from './types';
+import type { ChartData, ChartDifficulty, ChartEvent, ChartNote, SynthTrackId, ThemeId } from './types';
 import { validateChart } from './validator';
 
 export interface MedleySegment {
@@ -293,7 +293,7 @@ function cloneShiftedEvent(
  */
 export function createFeihualingMedley(
   feihuaChar?: string,
-  difficulty: 'normal' | 'master' = 'normal',
+  difficulty: ChartDifficulty = 'normal',
   seed?: number,
 ): MedleyBundle {
   const resolvedChar =
@@ -320,7 +320,7 @@ export function createFeihualingMedley(
   let destCursorMs = 0;
   let initialTheme: ThemeId = 'ink';
   let firstBpm = DEMO_BPM;
-  let firstApproachMs = difficulty === 'master' ? 920 : 1080;
+  let firstApproachMs = difficulty === 'master' ? 920 : difficulty === 'easy' ? 1350 : 1080;
 
   for (let segIdx = 0; segIdx < order.length; segIdx += 1) {
     const songId = order[segIdx]!;
@@ -470,7 +470,12 @@ export function createFeihualingMedley(
       durationMs: totalDurationMs,
       approachMs: firstApproachMs,
       initialTheme,
-      difficulty: difficulty === 'master' ? '宗师 · Medley' : '演武 · Medley',
+      difficulty:
+        difficulty === 'master'
+          ? '宗师 · Medley'
+          : difficulty === 'easy'
+            ? '初墨 · Medley'
+            : '演武 · Medley',
       difficultyTier: difficulty,
       audioSource: 'synth',
       synthTrackId: order[0]!,

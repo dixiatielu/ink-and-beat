@@ -48,6 +48,7 @@ export interface NoteRenderContext {
   readonly mode: GameMode;
   readonly dryInk: number;
   readonly overdriveActive: boolean;
+  readonly accentHeld?: boolean;
   readonly keyLabels: ResolvedKeyLabels;
   readonly coopP1Labels: ResolvedKeyLabels;
   readonly coopP2Labels: ResolvedKeyLabels;
@@ -2005,17 +2006,27 @@ function renderMashNote(
     drawKeyBadge(ctx, mashBoth ? `P1 ${mashLabels.left}` : mashLabels.left, -flankX, 0, flashSide === 'L', false, palette, metrics.unit);
     drawKeyBadge(ctx, mashBoth ? `P2 ${mashLabels.right}` : mashLabels.right, flankX, 0, flashSide === 'R', false, palette, metrics.unit);
     if (isChargeSeq) {
+      const accentHeld = Boolean(renderCtx.accentHeld);
+      const allLit = state.mashCount >= targetHits;
+      const urgentPulse = !accentHeld && !renderCtx.oneHand && Math.floor(songTimeMs / 180) % 2 === 0;
+      const badgeLabel = renderCtx.oneHand
+        ? `连敲 ${mashLabels.left}/${mashLabels.right}`
+        : allLit && accentHeld
+          ? `松开 ${mashLabels.accent} 爆发!`
+          : accentHeld
+            ? `已蓄力 · 敲 ${mashLabels.left}/${mashLabels.right}`
+            : `先按住 ${mashLabels.accent} !`;
       drawKeyBadge(
         ctx,
-        `按住 ${mashLabels.accent}`,
+        badgeLabel,
         0,
         counterY + clamp(25 * s, 21, 32),
-        isMashing,
-        true,
+        accentHeld || urgentPulse,
+        !accentHeld || allLit,
         palette,
         metrics.unit,
         undefined,
-        palette.gold,
+        accentHeld ? palette.gold : palette.accent,
       );
     }
   }
@@ -2470,14 +2481,14 @@ function renderChargeNote(
   const dipHot = songTimeMs >= chargeStartMs - 140;
   drawKeyBadge(
     ctx,
-    isCharging ? '放 / RELEASE' : hint,
+    isCharging ? '松手落印' : hint,
     0,
     targetR + Math.max(16, 19 * s),
     isCharging || dipHot,
     ready,
     palette,
     metrics.unit,
-    isCharging ? undefined : '顿笔 · 按住蓄墨',
+    isCharging ? '蓄墨中 · 到点松手' : '顿笔 · 提前按住',
     isCharging ? palette.gold : mainCol,
   );
 }
@@ -2998,13 +3009,15 @@ function renderChoiceNote(
     const rightPrompt = choiceBoth
       ? `${renderCtx.coopP1Labels.right}/${renderCtx.coopP2Labels.right}`
       : choiceLabels.right;
-    const prompt = isLeft ? `${leftPrompt} ←` : `→ ${rightPrompt}`;
+    const key = branch.side === 'L' ? leftPrompt : rightPrompt;
+    const prompt = isLeft ? `${key} ←` : `→ ${key}`;
     drawKeyBadge(ctx, prompt, 0, plaqueH * 0.36, hot || isChosen, !isLeft, THEMES[bTheme], metrics.unit, undefined, borderCol);
     ctx.restore();
   };
 
-  drawPlaque(leftBranch, -spreadL, true);
-  drawPlaque(rightBranch, spreadR, false);
+  // 镜花 swaps touch regions. Keep each branch's keyboard binding on its plaque.
+  drawPlaque(renderCtx.mirrorX ? rightBranch : leftBranch, -spreadL, true);
+  drawPlaque(renderCtx.mirrorX ? leftBranch : rightBranch, spreadR, false);
 
   // Central convergence countdown ring
   const coreR = clamp(32 * s, 24, 42);

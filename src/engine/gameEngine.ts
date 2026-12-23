@@ -205,13 +205,14 @@ interface ActionCandidate {
 }
 
 const TONE_DIRECTIONS: readonly ToneDirection[] = [1, 2, 3, 4];
-const GLISS_FOLLOWUP_WINDOW_MS = 180;
+const GLISS_FOLLOWUP_WINDOW_MS = 240;
+const SPLIT_FOLLOWUP_GRACE_MS = 70;
 const DRY_INK_HIT_RECOVERY = 0.14;
 const INK_THEME_BONUS_MULT = 1.15;
 const GLITCH_THEME_BONUS_MULT = 1.2;
 const INNER_REVEAL_LEAD_MS = 150;
 const INNER_HIDE_GRACE_MS = 150;
-const CHARGE_MIN_LEAD_BEFORE_HIT_MS = 40;
+const CHARGE_MIN_LEAD_BEFORE_HIT_MS = 30;
 const REST_AVOID_SCORE = HOLD_TIP_BONUS;
 const POINTER_PAIR_TOLERANCE_MS = 2;
 const DEFAULT_POINTER_ANCHOR = 'pointer:default';
@@ -698,6 +699,12 @@ export class GameEngine {
     this.sectionLabel = '';
     this.activeLyric = null;
     this.ink = createDefaultInkState(this.feihuaChar);
+    if (
+      this.options.initialInkGauge !== undefined &&
+      Number.isFinite(this.options.initialInkGauge)
+    ) {
+      this.ink.gauge = clamp(this.options.initialInkGauge, 0, INK_GAUGE_MAX);
+    }
     this.overdriveEndMs = -Infinity;
     this.interferenceEndMs = -Infinity;
     this.duelEndMs = -Infinity;
@@ -1136,7 +1143,7 @@ export class GameEngine {
       }
       case 'tap':
       case 'holdStart': {
-        const mirrored = this.isMirroredAt(songTimeMs);
+        const mirrored = this.modifierEffects.mirror;
         const effNx = mirrored ? 1 - action.nx : action.nx;
         const side: 'L' | 'R' = mirrored
           ? effNx < 0.5
@@ -1217,7 +1224,7 @@ export class GameEngine {
         return events;
       }
       case 'swipe': {
-        const mirrored = this.isMirroredAt(songTimeMs);
+        const mirrored = this.modifierEffects.mirror;
         const effNx = mirrored ? 1 - action.nx : action.nx;
         const player: CoopPlayer | null = this.mode === 'coop' ? (effNx < 0.5 ? 1 : 2) : null;
         const tone: ToneDirection = action.isVGesture ? 3 : action.tone;
@@ -1254,7 +1261,7 @@ export class GameEngine {
         return events;
       }
       case 'slash': {
-        const mirrored = this.isMirroredAt(songTimeMs);
+        const mirrored = this.modifierEffects.mirror;
         const effNx = mirrored ? 1 - action.nx : action.nx;
         const player: CoopPlayer | null = this.mode === 'coop' ? (effNx < 0.5 ? 1 : 2) : null;
         const role: KeyRole = {
@@ -1360,7 +1367,8 @@ export class GameEngine {
           case 'split': {
             const totalSteps = getSplitTotalSteps(note);
             const stepMs = getSplitStepMs(note);
-            const endTimeMs = note.timeMs + (totalSteps - 1) * stepMs + windows.GOOD;
+            const endTimeMs =
+              note.timeMs + (totalSteps - 1) * stepMs + windows.GOOD + SPLIT_FOLLOWUP_GRACE_MS;
             if (songTimeMs > endTimeMs) {
               this.finalizeExpiredSplit(i, songTimeMs, events);
             }
@@ -2625,7 +2633,8 @@ export class GameEngine {
       if (stepIdx >= total) continue;
       const stepMs = getSplitStepMs(state.note);
       const targetMs = state.note.timeMs + stepIdx * stepMs;
-      const endMs = state.note.timeMs + (total - 1) * stepMs + windows.GOOD;
+      const endMs =
+        state.note.timeMs + (total - 1) * stepMs + windows.GOOD + SPLIT_FOLLOWUP_GRACE_MS;
       const earliestMs = targetMs - Math.max(windows.GOOD, stepMs);
       if (songTimeMs < earliestMs || songTimeMs > endMs) continue;
       if (this.roleMatchesSplitStep(state.note, stepIdx, role)) {
@@ -2676,7 +2685,7 @@ export class GameEngine {
       }
       if (!this.matchesPlayer(state.assignedPlayer, player)) continue;
       const endMs = state.note.timeMs + getMashDuration(state.note);
-      if (songTimeMs >= state.note.timeMs - 320 && songTimeMs <= endMs) {
+      if (songTimeMs >= state.note.timeMs - 550 && songTimeMs <= endMs) {
         return true;
       }
     }
@@ -4799,10 +4808,6 @@ export class GameEngine {
 
   private isEventBranchActive(branchId: string | undefined): boolean {
     return branchId === undefined || branchId === this.ink.activeBranchId;
-  }
-
-  private isMirroredAt(songTimeMs: number): boolean {
-    return this.modifierEffects.mirror || songTimeMs < this.ink.mirrorUntilMs;
   }
 
   private isNoteFeihua(note: ChartNote): boolean {

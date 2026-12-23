@@ -48,11 +48,14 @@ export type LayoutOrientation = 'vertical' | 'horizontal';
 /** Player assignment for local co-op (`1`, `2`, or `'both'`). */
 export type PlayerSlot = 1 | 2 | 'both';
 
-/** Built-in procedural synth track identifiers. */
+/** Built-in track identifiers, retained for imported charts. */
 export type SynthTrackId = 'moren' | 'chixia' | 'saibo';
 
+/** Structured chart difficulty selectable by players. */
+export type ChartDifficulty = 'easy' | 'normal' | 'master';
+
 /** Structured difficulty tier in `ChartMeta`. */
-export type DifficultyTier = 'normal' | 'master' | 'coop';
+export type DifficultyTier = 'easy' | 'normal' | 'master' | 'coop';
 
 /** Top-level gameplay modes (defined here to avoid circular imports with `engine`). */
 export type GameMode = 'solo' | 'medley' | 'coop' | 'duel';
@@ -223,6 +226,6 @@ export interface LrcChartOptions {
   analysis?: AudioAnalysis;
   mode?: GameMode;
   feihuaChar?: string;
-  difficulty?: 'normal' | 'master';
+  difficulty?: ChartDifficulty;
   onWarning?: (message: string) => void;
 }

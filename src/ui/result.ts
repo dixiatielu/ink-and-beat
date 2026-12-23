@@ -1,6 +1,7 @@
 import type { ChartData, GameMode } from '../chart';
 import { MODIFIER_MAP, resolveModifierEffects } from '../engine';
 import type { ModifierId, ScoreStats } from '../engine';
+import { getResultDivaPresentation, getSongVisual } from './divaAssets';
 
 export interface ResultDuelSummary {
   opponentName: string;
@@ -11,7 +12,8 @@ export interface ResultDuelSummary {
 }
 
 export interface ResultDisplayOptions {
-  mode?: 'standard' | 'tutorial';
+  mode?: 'standard' | 'tutorial' | 'story';
+  storyContinueLabel?: string;
   passedCount?: number;
   totalSteps?: number;
   gameMode?: GameMode;
@@ -29,6 +31,7 @@ export interface ResultCallbacks {
   onRestart: () => void;
   onReturnMenu: () => void;
   onStartDemo?: () => void;
+  onContinueStory?: () => void;
   onSealChange?: (text: string, canvas: HTMLCanvasElement) => void;
   onExportScroll?: (canvas: HTMLCanvasElement) => void;
   onExportVideo?: () => void;
@@ -63,7 +66,10 @@ function sanitizeSealInput(raw: string): string {
 }
 
 function localizeDifficulty(raw: string): string {
-  return raw.replace(/\bnormal\b/gi, '标准').replace(/\bmaster\b/gi, '大师');
+  return raw
+    .replace(/\beasy\b/gi, '入门')
+    .replace(/\bnormal\b/gi, '标准')
+    .replace(/\bmaster\b/gi, '大师');
 }
 
 function buildFallbackCritique(stats: ScoreStats): { title: string; detail: string } {
@@ -115,11 +121,16 @@ export class ResultView {
 
   private readonly callbacks: ResultCallbacks;
   private readonly kickerEl: HTMLElement;
+  private readonly jacketImgEl: HTMLImageElement;
   private readonly titleEl: HTMLElement;
   private readonly subtitleEl: HTMLElement;
   private readonly badgesRowEl: HTMLElement;
   private readonly ribbonEl: HTMLElement;
   private readonly tagsRowEl: HTMLElement;
+  private readonly divaStripEl: HTMLElement;
+  private readonly divaImgEl: HTMLImageElement;
+  private readonly divaBadgeEl: HTMLElement;
+  private readonly divaQuoteEl: HTMLElement;
   private readonly gradeWrapEl: HTMLElement;
   private readonly gradeLetterEl: HTMLElement;
   private readonly gradeCaptionEl: HTMLElement;
@@ -160,11 +171,14 @@ export class ResultView {
   private readonly exportVideoBtn: HTMLButtonElement;
 
   private readonly actionsEl: HTMLElement;
+  private readonly continueStoryBtn: HTMLButtonElement;
+  private readonly continueStoryLabelEl: HTMLElement;
   private readonly startDemoBtn: HTMLButtonElement;
   private readonly startDemoLabelEl: HTMLElement;
   private readonly restartBtn: HTMLButtonElement;
   private readonly restartLabelEl: HTMLElement;
   private readonly menuBtn: HTMLButtonElement;
+  private readonly menuLabelEl: HTMLElement;
 
   private defaultSealText = DEFAULT_SEAL_TEXT;
   private sealComposing = false;
@@ -190,13 +204,18 @@ export class ResultView {
         <span class="card-corners" aria-hidden="true"></span>
 
         <header class="result-header">
-          <div class="result-meta">
-            <span class="result-kicker">RESULT · 演武结算</span>
-            <h2 class="result-title"></h2>
-            <div class="result-subtitle"></div>
-            <div class="result-badges-row" hidden>
-              <div class="result-ribbon" hidden></div>
-              <div class="result-tags" data-role="result-tags" hidden></div>
+          <div class="result-header-lead">
+            <div class="result-jacket-wrap">
+              <img class="result-jacket-img" data-role="result-jacket" src="/assets/jacket-moren.png" alt="曲绘封面" draggable="false" />
+            </div>
+            <div class="result-meta">
+              <span class="result-kicker">RESULT · 演武结算</span>
+              <h2 class="result-title"></h2>
+              <div class="result-subtitle"></div>
+              <div class="result-badges-row" hidden>
+                <div class="result-ribbon" hidden></div>
+                <div class="result-tags" data-role="result-tags" hidden></div>
+              </div>
             </div>
           </div>
           <div class="result-grade" data-grade="S" aria-label="评级">
@@ -204,6 +223,17 @@ export class ResultView {
             <span class="result-grade-caption">神品</span>
           </div>
         </header>
+
+        <div class="result-diva-strip" data-role="result-diva" data-mood="celebrate">
+          <div class="result-diva-art">
+            <span class="result-diva-halo" aria-hidden="true"></span>
+            <img class="result-diva-img" data-role="result-diva-img" src="/assets/diva-result-s.png" alt="墨璃结算表情" draggable="false" />
+          </div>
+          <div class="result-diva-speech">
+            <span class="result-diva-badge" data-role="result-diva-badge">墨璃 · 神品礼赞</span>
+            <p class="result-diva-quote" data-role="result-diva-quote"></p>
+          </div>
+        </div>
 
         <div class="result-mode-summary" data-role="mode-summary" hidden></div>
 
@@ -307,6 +337,9 @@ export class ResultView {
         </section>
 
         <footer class="result-actions">
+          <button type="button" class="btn btn--primary" data-role="continue-story" hidden>
+            <span data-role="continue-story-label">继续剧情 ▸</span>
+          </button>
           <button type="button" class="btn btn--primary" data-role="start-demo" hidden>
             <span data-role="start-demo-label">开始《墨刃惊鸿》 ▸</span>
           </button>
@@ -315,18 +348,23 @@ export class ResultView {
             <kbd class="kbd kbd--subtle">R</kbd>
           </button>
           <button type="button" class="btn" data-role="menu">
-            <span>返回主页</span>
+            <span data-role="menu-label">返回主页</span>
           </button>
         </footer>
       </div>
     `;
 
     this.kickerEl = this.query<HTMLElement>('.result-kicker');
+    this.jacketImgEl = this.query<HTMLImageElement>('[data-role="result-jacket"]');
     this.titleEl = this.query<HTMLElement>('.result-title');
     this.subtitleEl = this.query<HTMLElement>('.result-subtitle');
     this.badgesRowEl = this.query<HTMLElement>('.result-badges-row');
     this.ribbonEl = this.query<HTMLElement>('.result-ribbon');
     this.tagsRowEl = this.query<HTMLElement>('[data-role="result-tags"]');
+    this.divaStripEl = this.query<HTMLElement>('[data-role="result-diva"]');
+    this.divaImgEl = this.query<HTMLImageElement>('[data-role="result-diva-img"]');
+    this.divaBadgeEl = this.query<HTMLElement>('[data-role="result-diva-badge"]');
+    this.divaQuoteEl = this.query<HTMLElement>('[data-role="result-diva-quote"]');
     this.gradeWrapEl = this.query<HTMLElement>('.result-grade');
     this.gradeLetterEl = this.query<HTMLElement>('.result-grade-letter');
     this.gradeCaptionEl = this.query<HTMLElement>('.result-grade-caption');
@@ -366,11 +404,14 @@ export class ResultView {
     this.exportVideoBtn = this.query<HTMLButtonElement>('[data-role="export-video"]');
 
     this.actionsEl = this.query<HTMLElement>('.result-actions');
+    this.continueStoryBtn = this.query<HTMLButtonElement>('[data-role="continue-story"]');
+    this.continueStoryLabelEl = this.query<HTMLElement>('[data-role="continue-story-label"]');
     this.startDemoBtn = this.query<HTMLButtonElement>('[data-role="start-demo"]');
     this.startDemoLabelEl = this.query<HTMLElement>('[data-role="start-demo-label"]');
     this.restartBtn = this.query<HTMLButtonElement>('[data-role="restart"]');
     this.restartLabelEl = this.query<HTMLElement>('[data-role="restart-label"]');
     this.menuBtn = this.query<HTMLButtonElement>('[data-role="menu"]');
+    this.menuLabelEl = this.query<HTMLElement>('[data-role="menu-label"]');
 
     this.sealInput.value = this.defaultSealText;
     this.exportScrollBtn.disabled = !callbacks.onExportScroll;
@@ -380,6 +421,11 @@ export class ResultView {
   }
 
   private bindEvents(): void {
+    this.continueStoryBtn.addEventListener('click', () => {
+      this.continueStoryBtn.blur();
+      this.callbacks.onContinueStory?.();
+    });
+
     this.startDemoBtn.addEventListener('click', () => {
       this.startDemoBtn.blur();
       this.callbacks.onStartDemo?.();
@@ -573,7 +619,7 @@ export class ResultView {
 
   public setDemoLoading(loading: boolean): void {
     this.startDemoBtn.disabled = loading;
-    this.startDemoLabelEl.textContent = loading ? '合成中…' : '开始《墨刃惊鸿》 ▸';
+    this.startDemoLabelEl.textContent = loading ? '加载中…' : '开始《墨刃惊鸿》 ▸';
   }
 
   /** Updates only the duel summary strip without touching seal input, scroll position, or canvas. */
@@ -594,6 +640,7 @@ export class ResultView {
     options?: ResultDisplayOptions,
   ): void {
     const isTutorial = options?.mode === 'tutorial';
+    const isStory = options?.mode === 'story';
     this.lastStats = stats;
     this.lastIsTutorial = isTutorial;
     const failed = Boolean(stats.failed);
@@ -601,14 +648,38 @@ export class ResultView {
 
     this.kickerEl.textContent = isTutorial
       ? 'TUTORIAL COMPLETE · 入门结业'
-      : failed
-        ? 'FAILED · 演奏中止'
-        : 'RESULT · 演武结算';
+      : isStory
+        ? 'STORY STAGE · 乐卷演奏完成'
+        : failed
+          ? 'FAILED · 演奏中止'
+          : 'RESULT · 演武结算';
     this.titleEl.textContent = `《${chart.meta.title}》`;
+
+    // Jacket cover thumbnail
+    const songVis = getSongVisual(chart.meta.synthTrackId ?? chart.meta.id);
+    this.jacketImgEl.src = songVis.jacket;
+    this.jacketImgEl.alt = `《${chart.meta.title}》曲绘封面`;
+
+    // Moli expression differential & vocaloid voicebank commentary
+    const passedTutorial = isTutorial
+      ? (options?.passedCount ?? 0) >= (options?.totalSteps ?? 9)
+      : true;
+    const divaPres = getResultDivaPresentation({
+      grade: stats.grade,
+      isAllPerfect: stats.isAllPerfect,
+      isFullCombo: stats.isFullCombo,
+      failed,
+      isTutorial,
+      passedTutorial,
+    });
+    this.divaStripEl.dataset.mood = divaPres.mood;
+    this.divaImgEl.src = divaPres.sprite;
+    this.divaBadgeEl.textContent = divaPres.badge;
+    this.divaQuoteEl.textContent = divaPres.quote;
 
     if (isTutorial) {
       const passed = options?.passedCount ?? 0;
-      const totalSteps = options?.totalSteps ?? 6;
+      const totalSteps = options?.totalSteps ?? 9;
       const summaryText =
         passed >= totalSteps ? '已掌握全部音符与玩法' : '可随时从主页重温未完成章节';
       const parts = [`已完成 ${passed} / ${totalSteps} 节`, summaryText];
@@ -630,10 +701,13 @@ export class ResultView {
       this.subtitleEl.textContent = subParts.join(' · ') || `${chart.meta.bpm} BPM`;
     }
 
+    this.continueStoryBtn.hidden = !isStory;
+    this.continueStoryLabelEl.textContent = options?.storyContinueLabel ?? '继续剧情 ▸';
     this.startDemoBtn.hidden = !isTutorial;
-    this.actionsEl.classList.toggle('is-triple', isTutorial);
-    this.restartBtn.classList.toggle('btn--primary', !isTutorial);
-    this.restartLabelEl.textContent = isTutorial ? '再练一遍' : '再来一局';
+    this.actionsEl.classList.toggle('is-triple', isTutorial || isStory);
+    this.restartBtn.classList.toggle('btn--primary', !isTutorial && !isStory);
+    this.restartLabelEl.textContent = isTutorial ? '再练一遍' : isStory ? '重奏本曲' : '再来一局';
+    this.menuLabelEl.textContent = isStory ? '返回章节录' : '返回主页';
     this.setDemoLoading(false);
 
     // Ribbon (AP / FC / Failed)

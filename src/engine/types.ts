@@ -16,7 +16,7 @@ export type { GameMode, PlayerSlot };
 
 export type Judgement = 'PERFECT' | 'GREAT' | 'GOOD' | 'MISS';
 export type Grade = 'S' | 'A' | 'B' | 'C';
-export type GamePhase = 'menu' | 'tutorial' | 'playing' | 'paused' | 'result' | 'editor';
+export type GamePhase = 'menu' | 'tutorial' | 'story' | 'playing' | 'paused' | 'result' | 'editor';
 export type TimingDelta = 'EARLY' | 'LATE' | 'EXACT';
 export type NoteStatus = 'pending' | 'holding' | 'mashing' | 'charging' | 'hit' | 'missed';
 export type KeyLane = 'base' | 'accent' | 'tone';
@@ -414,6 +414,7 @@ export interface GameEngineOptions {
   mode?: GameMode;
   modifiers?: readonly ModifierId[];
   feihuaChar?: string | null;
+  initialInkGauge?: number;
   keyBindings?: KeyBindings;
   onPauseRequest?: () => void;
   onRestartRequest?: () => void;

@@ -453,11 +453,16 @@ export function generateChartFromLrc(lrcText: string, options: LrcChartOptions):
   const chorusCandidates = sanitizeSortedTimes(analysis?.chorusMs);
   const hasAnalysis = analysis !== undefined && (onsets.length > 0 || beats.length > 0 || chorusCandidates.length > 0 || analysis.bpm > 0);
 
+  const isEasy = options.difficulty === 'easy';
   const isMaster = options.difficulty === 'master';
   const mode = options.mode ?? 'solo';
   const isCoop = mode === 'coop';
   const isDuel = mode === 'duel';
-  const minNoteGapMs = isMaster ? MIN_NOTE_GAP_MASTER_MS : MIN_NOTE_GAP_NORMAL_MS;
+  const minNoteGapMs = isMaster
+    ? MIN_NOTE_GAP_MASTER_MS
+    : isEasy
+      ? Math.round(MIN_NOTE_GAP_NORMAL_MS * 1.5)
+      : MIN_NOTE_GAP_NORMAL_MS;
   const feihuaChar =
     options.feihuaChar && options.feihuaChar.trim().length > 0
       ? options.feihuaChar.trim()
@@ -734,7 +739,7 @@ export function generateChartFromLrc(lrcText: string, options: LrcChartOptions):
     }
 
     playableLineCount += 1;
-    const toneEvery = isMaster ? 2 : 3;
+    const toneEvery = isMaster ? 2 : isEasy ? 4 : 3;
     const tonePick =
       playableLineCount % toneEvery === 0 && tokens.length >= 2
         ? pickToneCandidateIndex(tokens, tokens.length >= 3)
@@ -748,7 +753,7 @@ export function generateChartFromLrc(lrcText: string, options: LrcChartOptions):
 
     let lineSpecialUsed = false;
     let lineLastEndMs = lastOccupiedEndMs;
-    const splitCooldown = isMaster ? 2 : 4;
+    const splitCooldown = isMaster ? 2 : isEasy ? 6 : 4;
     const corruptCooldown = isMaster ? 3 : 5;
 
     for (let k = 0; k < tokens.length; k += 1) {
@@ -881,9 +886,9 @@ export function generateChartFromLrc(lrcText: string, options: LrcChartOptions):
         token.length === 1
       ) {
         const sp = splitChar(token);
-        if (sp && (isMaster || sp.structure !== 'tri')) {
+        if (sp && (isEasy ? sp.structure === 'lr' : isMaster || sp.structure !== 'tri')) {
           const wantSplit =
-            theme === 'glitch' || (isMaster && masterSplitToggle++ % 2 === 1);
+            !isEasy && (theme === 'glitch' || (isMaster && masterSplitToggle++ % 2 === 1));
           const stepMs = isMaster ? 160 : 200;
           const neededGap = wantSplit ? (sp.parts.length - 1) * stepMs + 260 : 280;
           if (gapAfterMs >= neededGap) {
@@ -935,6 +940,7 @@ export function generateChartFromLrc(lrcText: string, options: LrcChartOptions):
 
       // 6. Glitch-section corrupt (勘误字) enrichment
       if (
+        !isEasy &&
         !lineSpecialUsed &&
         theme === 'glitch' &&
         playableLineCount >= 3 &&
@@ -1135,10 +1141,10 @@ export function generateChartFromLrc(lrcText: string, options: LrcChartOptions):
       artist,
       bpm,
       durationMs,
-      approachMs: isMaster ? 940 : 1100,
+      approachMs: isMaster ? 940 : isEasy ? 1360 : 1100,
       initialTheme,
-      difficulty: isMaster ? '大师 · Auto' : '自由 · Auto',
-      difficultyTier: isCoop ? 'coop' : isMaster ? 'master' : 'normal',
+      difficulty: isMaster ? '大师 · Auto' : isEasy ? '入门 · Auto' : '自由 · Auto',
+      difficultyTier: isCoop ? 'coop' : isMaster ? 'master' : isEasy ? 'easy' : 'normal',
       audioSource: 'local',
     },
     notes,

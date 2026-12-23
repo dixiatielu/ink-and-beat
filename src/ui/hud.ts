@@ -1,4 +1,4 @@
-import type { ChartData, GameMode } from '../chart';
+import type { ChartData, GameMode, ThemeId } from '../chart';
 import {
   DEFAULT_INK_STATE,
   INK_GAUGE_MAX,
@@ -6,6 +6,7 @@ import {
   OVERDRIVE_DURATION_MS,
 } from '../engine';
 import type { FrameSnapshot, InterferenceKind, ModifierId } from '../engine';
+import { OVERDRIVE_CUTIN_COPY } from './divaAssets';
 
 export type HudBannerTone =
   | 'default'
@@ -118,6 +119,15 @@ export class HudView {
   private readonly bannerEl: HTMLElement;
   private readonly bannerTextEl: HTMLElement;
 
+  private readonly cutinEl: HTMLElement;
+  private readonly cutinImgEl: HTMLImageElement;
+  private readonly cutinKickerEl: HTMLElement;
+  private readonly cutinTitleEl: HTMLElement;
+  private readonly cutinQuoteEl: HTMLElement;
+  private readonly cutinTagEl: HTMLElement;
+  private cutinTimer: number | null = null;
+  private cutinToggle = false;
+
   private readonly inkwellBtn: HTMLButtonElement;
   private readonly inkwellFillEl: HTMLElement;
   private readonly inkwellStatusEl: HTMLElement;
@@ -189,6 +199,7 @@ export class HudView {
       <header class="hud-top">
         <div class="hud-left">
           <div class="hud-title-row">
+            <span class="hud-diva-chip">墨璃 V5</span>
             <span class="hud-song-title"></span>
             <span class="hud-auto-pill" hidden>AUTO</span>
             <span class="hud-rec-pill" hidden><span class="hud-rec-dot" aria-hidden="true"></span>REC</span>
@@ -277,6 +288,22 @@ export class HudView {
         </div>
       </div>
 
+      <div class="overdrive-cutin" data-role="overdrive-cutin" data-theme="ink" hidden aria-hidden="true">
+        <div class="overdrive-cutin-strip">
+          <img class="overdrive-cutin-img" data-role="cutin-img" src="${OVERDRIVE_CUTIN_COPY.ink.image}" alt="" draggable="false" />
+          <div class="overdrive-cutin-scrim"></div>
+          <div class="overdrive-cutin-speedlines"></div>
+          <div class="overdrive-cutin-copy">
+            <span class="overdrive-cutin-tag" data-role="cutin-tag">${OVERDRIVE_CUTIN_COPY.ink.voiceTag}</span>
+            <span class="overdrive-cutin-kicker" data-role="cutin-kicker">${OVERDRIVE_CUTIN_COPY.ink.kicker}</span>
+            <strong class="overdrive-cutin-title" data-role="cutin-title">${OVERDRIVE_CUTIN_COPY.ink.title}</strong>
+            <span class="overdrive-cutin-quote" data-role="cutin-quote">${OVERDRIVE_CUTIN_COPY.ink.quote}</span>
+          </div>
+          <div class="overdrive-cutin-rail overdrive-cutin-rail--top"></div>
+          <div class="overdrive-cutin-rail overdrive-cutin-rail--bot"></div>
+        </div>
+      </div>
+
       <footer class="hud-bottom">
         <div class="hud-bottom-bar">
           <button
@@ -349,6 +376,13 @@ export class HudView {
     this.bannerEl = this.query<HTMLElement>('.hud-banner');
     this.bannerTextEl = this.query<HTMLElement>('[data-role="banner-text"]');
 
+    this.cutinEl = this.query<HTMLElement>('[data-role="overdrive-cutin"]');
+    this.cutinImgEl = this.query<HTMLImageElement>('[data-role="cutin-img"]');
+    this.cutinKickerEl = this.query<HTMLElement>('[data-role="cutin-kicker"]');
+    this.cutinTitleEl = this.query<HTMLElement>('[data-role="cutin-title"]');
+    this.cutinQuoteEl = this.query<HTMLElement>('[data-role="cutin-quote"]');
+    this.cutinTagEl = this.query<HTMLElement>('[data-role="cutin-tag"]');
+
     this.inkwellBtn = this.query<HTMLButtonElement>('[data-role="inkwell"]');
     this.inkwellFillEl = this.query<HTMLElement>('[data-role="inkwell-fill"]');
     this.inkwellStatusEl = this.query<HTMLElement>('[data-role="inkwell-status"]');
@@ -376,7 +410,40 @@ export class HudView {
     this.el.hidden = !visible;
     if (!visible) {
       this.clearDoubleHighlight();
+      this.hideOverdriveCutin();
     }
+  }
+
+  public triggerOverdriveCutin(theme: ThemeId, durationMs = 1480): void {
+    const copy = OVERDRIVE_CUTIN_COPY[theme];
+    this.cutinEl.dataset.theme = theme;
+    this.cutinImgEl.src = copy.image;
+    this.cutinTagEl.textContent = copy.voiceTag;
+    this.cutinKickerEl.textContent = copy.kicker;
+    this.cutinTitleEl.textContent = copy.title;
+    this.cutinQuoteEl.textContent = copy.quote;
+
+    this.cutinEl.hidden = false;
+    this.cutinToggle = !this.cutinToggle;
+    this.cutinEl.classList.toggle('is-play-a', this.cutinToggle);
+    this.cutinEl.classList.toggle('is-play-b', !this.cutinToggle);
+
+    if (this.cutinTimer !== null) {
+      window.clearTimeout(this.cutinTimer);
+    }
+    this.cutinTimer = window.setTimeout(() => {
+      this.cutinTimer = null;
+      this.hideOverdriveCutin();
+    }, Math.max(600, durationMs));
+  }
+
+  public hideOverdriveCutin(): void {
+    if (this.cutinTimer !== null) {
+      window.clearTimeout(this.cutinTimer);
+      this.cutinTimer = null;
+    }
+    this.cutinEl.hidden = true;
+    this.cutinEl.classList.remove('is-play-a', 'is-play-b');
   }
 
   public setAutoplay(enabled: boolean): void {
@@ -508,11 +575,12 @@ export class HudView {
     this.inkwellStatusEl.textContent = '0%';
     this.bottomHintEl.textContent = 'ESC 暂停 · R 重开';
 
-    this.comboWrapEl.classList.remove('is-visible', 'is-double');
+    this.comboWrapEl.classList.remove('is-visible', 'is-double', 'is-tier-20', 'is-tier-50');
     this.comboValueEl.classList.remove('pop-a', 'pop-b');
     this.progressFillEl.style.transform = 'scaleX(0)';
 
     this.clearDoubleHighlight();
+    this.hideOverdriveCutin();
     this.clearTimers();
   }
 
@@ -652,11 +720,15 @@ export class HudView {
       this.lastCombo = combo;
       if (comboVisible) {
         this.comboValueEl.textContent = String(combo);
+        this.comboWrapEl.classList.toggle('is-tier-20', combo >= 20 && combo < 50);
+        this.comboWrapEl.classList.toggle('is-tier-50', combo >= 50);
         if (increased) {
           this.popToggle = !this.popToggle;
           this.comboValueEl.classList.toggle('pop-a', this.popToggle);
           this.comboValueEl.classList.toggle('pop-b', !this.popToggle);
         }
+      } else {
+        this.comboWrapEl.classList.remove('is-tier-20', 'is-tier-50');
       }
     }
 
@@ -885,6 +957,7 @@ export class HudView {
 
   public dispose(): void {
     this.clearDoubleHighlight();
+    this.hideOverdriveCutin();
     this.clearTimers();
   }
 

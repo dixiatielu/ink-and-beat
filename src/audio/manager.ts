@@ -1,19 +1,16 @@
 import type { ThemeId, ToneDirection } from '../chart/types';
 import { AudioClock } from './clock';
-import { synthesizeDemoTrack } from './demoSynth';
-import { synthesizeExtraTrack } from './extraSynths';
-import type { ExtraSynthTrackId, SynthTrackId } from './extraSynths';
+import { loadBuiltInTrack, type SynthTrackId } from './extraSynths';
 import { synthesizeTutorialTrack } from './tutorialSynth';
 import type { TutorialTrackVariant } from './tutorialSynth';
 import { decodeAudioFile } from './loader';
 import type { DecodedAudio } from './loader';
-import { SfxEngine } from './sfx';
+import { DEFAULT_SFX_VOLUME, SfxEngine } from './sfx';
 import type { SfxKind } from './sfx';
 
 const PLAY_LOOKAHEAD_SEC = 0.06;
 const RESUME_LOOKAHEAD_SEC = 0.04;
 const DEFAULT_MUSIC_VOLUME = 0.72;
-const DEFAULT_SFX_VOLUME = 0.78;
 const MIN_OFFSET_MS = -150;
 const MAX_OFFSET_MS = 150;
 const MIN_PLAYBACK_RATE = 0.25;
@@ -64,7 +61,7 @@ function computeDryInkFreq(amount: number, sampleRate: number): number {
 /**
  * Coordinates Web Audio playback, sample-accurate AudioClock syncing,
  * playbackRate scaling, dry-ink lowpass & overdrive shelf polish,
- * lazy MediaStream capture routing, cached track synthesis, local decoding,
+ * lazy MediaStream capture routing, cached track loading, local decoding,
  * and procedural hit SFX.
  */
 export class AudioManager {
@@ -77,10 +74,16 @@ export class AudioManager {
   private sfxEngine: SfxEngine | null = null;
   private clock: AudioClock | null = null;
 
+  private preview: { source: AudioBufferSourceNode; gain: GainNode } | null = null;
+  private storyBgm: {
+    source: AudioBufferSourceNode;
+    filter: BiquadFilterNode;
+    gain: GainNode;
+    buffer: AudioBuffer;
+  } | null = null;
   private activeSource: AudioBufferSourceNode | null = null;
   private currentBuffer: AudioBuffer | null = null;
-  private demoBufferPromise: Promise<AudioBuffer> | null = null;
-  private extraBufferPromises: Partial<Record<ExtraSynthTrackId, Promise<AudioBuffer>>> = {};
+  private trackBuffers: Partial<Record<SynthTrackId, Promise<AudioBuffer>>> = {};
   private tutorialBufferPromises: Partial<Record<TutorialTrackVariant, Promise<AudioBuffer>>> = {};
   private sourceGeneration = 0;
 
@@ -171,39 +174,135 @@ export class AudioManager {
   }
 
   getDemoBuffer(): Promise<AudioBuffer> {
-    if (!this.demoBufferPromise) {
-      const sampleRate = this.ctx?.sampleRate ?? 44100;
-      this.demoBufferPromise = synthesizeDemoTrack(sampleRate).catch(
-        (err: unknown) => {
-          this.demoBufferPromise = null;
-          throw err;
-        },
-      );
-    }
-    return this.demoBufferPromise;
+    return this.loadSynthTrack('moren');
   }
 
   loadSynthTrack(trackId: SynthTrackId): Promise<AudioBuffer> {
-    if (trackId === 'moren') {
-      return this.getDemoBuffer();
-    }
-    const existing = this.extraBufferPromises[trackId];
-    if (existing) {
-      return existing;
-    }
-    const sampleRate = this.ctx?.sampleRate ?? 44100;
-    const promise = synthesizeExtraTrack(trackId, sampleRate).catch(
-      (err: unknown) => {
-        delete this.extraBufferPromises[trackId];
-        throw err;
-      },
-    );
-    this.extraBufferPromises[trackId] = promise;
-    return promise;
+    return this.trackBuffers[trackId] ??= loadBuiltInTrack(trackId, this.ctx?.sampleRate).catch(err => {
+      delete this.trackBuffers[trackId];
+      throw err;
+    });
+  }
+
+  /** Menu playback shares the music volume but never starts or seeks the game clock. */
+  playPreview(buffer: AudioBuffer, startSec: number, durationSec: number, onEnded: () => void): void {
+    this.stopPreview();
+    const ctx = this.ensureContext();
+    const source = ctx.createBufferSource();
+    source.buffer = buffer;
+    const gain = ctx.createGain();
+    source.connect(gain);
+    gain.connect(this.musicGain!);
+    const start = ctx.currentTime + 0.035;
+    const end = start + durationSec;
+    gain.gain.setValueAtTime(0, start);
+    gain.gain.linearRampToValueAtTime(1, start + 0.055);
+    gain.gain.setValueAtTime(1, end - 0.4);
+    gain.gain.linearRampToValueAtTime(0, end);
+    source.onended = () => {
+      source.disconnect();
+      gain.disconnect();
+      if (this.preview?.source === source) {
+        this.preview = null;
+        onEnded();
+      }
+    };
+    this.preview = { source, gain };
+    source.start(start, startSec, durationSec);
+  }
+
+  stopPreview(): void {
+    if (!this.preview) return;
+    const { source, gain } = this.preview;
+    this.preview = null;
+    const now = source.context.currentTime;
+    const volume = gain.gain.value;
+    gain.gain.cancelScheduledValues(now);
+    gain.gain.setValueAtTime(volume, now);
+    gain.gain.linearRampToValueAtTime(0, now + 0.03);
+    source.stop(now + 0.03);
   }
 
   /**
-   * Renders/reuses cached synth tracks and stitches each [srcStartMs, srcEndMs]
+   * Gentle, low-passed looping BGM bed for Visual Novel Story Mode scenes.
+   * Routes through `musicGain` so it respects user music volume without touching the gameplay clock.
+   */
+  playStoryBgm(buffer: AudioBuffer, theme: ThemeId): void {
+    if (this.disposed) return;
+    const ctx = this.ensureContext();
+    if (ctx.state === 'suspended') {
+      void ctx.resume().catch(() => {});
+    }
+    const targetHz = theme === 'glitch' ? 4600 : 2600;
+    const targetGain = 0.34;
+
+    if (this.storyBgm && this.storyBgm.buffer === buffer) {
+      this.storyBgm.filter.frequency.setTargetAtTime(targetHz, ctx.currentTime, 0.2);
+      return;
+    }
+
+    this.stopStoryBgm(0.32);
+
+    const source = ctx.createBufferSource();
+    source.buffer = buffer;
+    source.loop = true;
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(targetHz, ctx.currentTime);
+    filter.Q.setValueAtTime(0.65, ctx.currentTime);
+
+    const gain = ctx.createGain();
+    const start = ctx.currentTime + 0.02;
+    gain.gain.setValueAtTime(0.0001, start);
+    gain.gain.linearRampToValueAtTime(targetGain, start + 0.55);
+
+    source.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.musicGain!);
+
+    const entry = { source, filter, gain, buffer };
+    source.onended = () => {
+      try {
+        source.disconnect();
+        filter.disconnect();
+        gain.disconnect();
+      } catch {
+        // Ignore already disconnected nodes
+      }
+      if (this.storyBgm === entry) {
+        this.storyBgm = null;
+      }
+    };
+    this.storyBgm = entry;
+    source.start(start, 0);
+  }
+
+  stopStoryBgm(fadeSec = 0.25): void {
+    if (!this.storyBgm) return;
+    const { source, filter, gain } = this.storyBgm;
+    this.storyBgm = null;
+    const now = source.context.currentTime;
+    const safeFade = Math.max(0.02, fadeSec);
+    try {
+      const current = gain.gain.value;
+      gain.gain.cancelScheduledValues(now);
+      gain.gain.setValueAtTime(current, now);
+      gain.gain.linearRampToValueAtTime(0.0001, now + safeFade);
+      source.stop(now + safeFade + 0.015);
+    } catch {
+      try {
+        source.disconnect();
+        filter.disconnect();
+        gain.disconnect();
+      } catch {
+        // Ignore cleanup errors
+      }
+    }
+  }
+
+  /**
+   * Loads cached tracks and stitches each [srcStartMs, srcEndMs]
    * slice into a single stereo AudioBuffer at destStartMs with smooth raised-cosine
    * fade-in/fade-out ramps (~180 ms default). Overlapping segments crossfade
    * additively. Sets the stitched buffer as the active loaded buffer and returns it.
@@ -422,6 +521,8 @@ export class AudioManager {
       void ctx.resume().catch(() => {});
     }
 
+    this.stopPreview();
+    this.stopStoryBgm(0.18);
     this.stopActiveSource();
     this.currentBuffer = buffer;
 
@@ -488,6 +589,8 @@ export class AudioManager {
   }
 
   stop(): void {
+    this.stopPreview();
+    this.stopStoryBgm(0.14);
     this.stopActiveSource();
     this.clock?.stop();
     this.playing = false;
@@ -710,8 +813,7 @@ export class AudioManager {
     this.overdriveShelf = null;
     this.clock = null;
     this.currentBuffer = null;
-    this.demoBufferPromise = null;
-    this.extraBufferPromises = {};
+    this.trackBuffers = {};
     this.tutorialBufferPromises = {};
     if (this.ctx && this.ctx.state !== 'closed') {
       void this.ctx.close().catch(() => {});

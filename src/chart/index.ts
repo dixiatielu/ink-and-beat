@@ -12,6 +12,7 @@ export type {
   LayoutOrientation,
   PlayerSlot,
   SynthTrackId,
+  ChartDifficulty,
   DifficultyTier,
   GameMode,
   Vec2,

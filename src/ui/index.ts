@@ -1,3 +1,13 @@
+export {
+  DIVA_LINES,
+  DIVA_PROFILE,
+  OVERDRIVE_CUTIN_COPY,
+  SONG_VISUALS,
+  getResultDivaPresentation,
+  getSongVisual,
+  preloadDivaAssets,
+} from './divaAssets';
+export type { DivaSongVisual, OverdriveCutinCopy, ResultDivaPresentation } from './divaAssets';
 export { ChartEditorView, DEFAULT_EDITOR_TRACKS } from './editor';
 export type {
   ChartEditorCallbacks,
@@ -36,6 +46,8 @@ export { PauseView } from './pause';
 export type { PauseCallbacks, PauseInitialAudio, PauseSessionContext } from './pause';
 export { ResultView } from './result';
 export type { ResultCallbacks, ResultDisplayOptions, ResultDuelSummary } from './result';
+export { StoryView } from './storyView';
+export type { StoryViewCallbacks } from './storyView';
 export {
   TutorialView,
   combineTutorialStats,

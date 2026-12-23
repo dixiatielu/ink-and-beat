@@ -1,7 +1,12 @@
 import { TUTORIAL_COUNTIN_BEATS, TUTORIAL_STEPS, isAccentNote } from '../chart';
 import type { ToneDirection, TutorialStepSpec } from '../chart';
-import { ACCURACY_WEIGHT, computeGrade } from '../engine';
-import type { FrameSnapshot, NoteRuntimeState, ScoreStats } from '../engine';
+import {
+  ACCURACY_WEIGHT,
+  computeGrade,
+  formatKeyCode,
+  getPresetBindings,
+} from '../engine';
+import type { FrameSnapshot, KeyBindings, NoteRuntimeState, ScoreStats } from '../engine';
 
 export interface TutorialEvaluation {
   readonly passed: boolean;
@@ -26,33 +31,121 @@ export interface TutorialCallbacks {
 
 type TutorialModalMode = 'briefing' | 'retry';
 
+interface ResolvedTutKeys {
+  leftLabel: string;
+  rightLabel: string;
+  accentLabel: string;
+  odLabel: string;
+  leftCodes: string;
+  rightCodes: string;
+  accentCodes: string;
+  odCodes: string;
+  toneLabel: Record<ToneDirection, string>;
+  toneCodes: Record<ToneDirection, string>;
+}
+
 function pad2(n: number): string {
   return String(n).padStart(2, '0');
+}
+
+function resolveTutKeys(kb: KeyBindings): ResolvedTutKeys {
+  const firstLabel = (arr: readonly string[], fb: string): string =>
+    arr.length > 0 ? formatKeyCode(arr[0]!) : fb;
+  const joinCodes = (arr: readonly string[], fb: string): string =>
+    arr.length > 0 ? arr.join(',') : fb;
+  const hasBothShifts =
+    kb.overdrive.includes('ShiftLeft') && kb.overdrive.includes('ShiftRight');
+
+  return {
+    leftLabel: firstLabel(kb.baseLeft, 'F'),
+    rightLabel: firstLabel(kb.baseRight, 'J'),
+    accentLabel: firstLabel(kb.accent, 'SPACE'),
+    odLabel: hasBothShifts ? 'SHIFT' : firstLabel(kb.overdrive, 'SHIFT'),
+    leftCodes: joinCodes(kb.baseLeft, 'KeyF,KeyD'),
+    rightCodes: joinCodes(kb.baseRight, 'KeyJ,KeyK'),
+    accentCodes: joinCodes(kb.accent, 'Space'),
+    odCodes: joinCodes(kb.overdrive, 'ShiftLeft,ShiftRight'),
+    toneLabel: {
+      1: firstLabel(kb.tone[1], '→'),
+      2: firstLabel(kb.tone[2], '↑'),
+      3: firstLabel(kb.tone[3], '←'),
+      4: firstLabel(kb.tone[4], '↓'),
+    },
+    toneCodes: {
+      1: joinCodes(kb.tone[1], 'ArrowRight,KeyD'),
+      2: joinCodes(kb.tone[2], 'ArrowUp,KeyW'),
+      3: joinCodes(kb.tone[3], 'ArrowLeft,KeyA'),
+      4: joinCodes(kb.tone[4], 'ArrowDown,KeyS'),
+    },
+  };
 }
 
 export function evaluateTutorialStep(
   step: TutorialStepSpec,
   notes: readonly NoteRuntimeState[],
 ): TutorialEvaluation {
-  const total = notes.length;
+  let total = 0;
   let hitCount = 0;
   let accentHits = 0;
   let accentTotal = 0;
   let holdEarlyReleases = 0;
+  let bendsHitCount = 0;
+  let bendsTotal = 0;
+  let pingzeHits = 0;
+  let pingzeTotal = 0;
+  let fuseHits = 0;
+  let fuseTotal = 0;
+  let splitHits = 0;
+  let splitTotal = 0;
+  let corruptHits = 0;
+  let corruptTotal = 0;
+  let restPassed = 0;
+  let restTotal = 0;
   let earlyBias = 0;
   let lateBias = 0;
 
   for (const st of notes) {
+    if (st.active === false && st.status === 'pending') continue;
+    total += 1;
     const isHit = st.status === 'hit';
     if (isHit) hitCount += 1;
 
-    if (isAccentNote(st.note)) {
+    if (isAccentNote(st.note) && st.note.type === 'tap') {
       accentTotal += 1;
       if (isHit) accentHits += 1;
     }
 
-    if (st.note.type === 'hold' && st.status === 'missed' && st.hitTimeMs !== undefined && !st.holdCompleted) {
-      holdEarlyReleases += 1;
+    if (st.note.type === 'hold') {
+      if (st.status === 'missed' && st.hitTimeMs !== undefined && !st.holdCompleted) {
+        holdEarlyReleases += 1;
+      }
+      if (st.bendsHit) {
+        bendsTotal += st.bendsHit.length;
+        for (const bh of st.bendsHit) {
+          if (bh) bendsHitCount += 1;
+        }
+      }
+    }
+
+    if (st.note.type === 'pingze') {
+      pingzeTotal += 1;
+      if (isHit) pingzeHits += 1;
+    }
+    if (st.note.type === 'fuse') {
+      fuseTotal += 1;
+      if (isHit) fuseHits += 1;
+    }
+    if (st.note.type === 'split') {
+      splitTotal += 1;
+      if (isHit) splitHits += 1;
+    }
+    if (st.note.type === 'corrupt') {
+      corruptTotal += 1;
+      if (isHit) corruptHits += 1;
+    }
+    if (st.note.type === 'rest') {
+      restTotal += 1;
+      if (isHit) restPassed += 1;
     }
 
     if (st.hitDeltaMs !== undefined && Math.abs(st.hitDeltaMs) > 35) {
@@ -61,124 +154,286 @@ export function evaluateTutorialStep(
     }
   }
 
-  if (step.kind === 'mash') {
-    const mashNote = notes.find((n) => n.note.type === 'mash');
-    const count = mashNote?.mashCount ?? 0;
-    const target = mashNote?.mashTarget ?? 6;
-    const passed = mashNote?.status === 'hit';
-    return {
-      passed,
-      summary: `连打 ${count} / ${target}`,
-      retryTip: `本次连打 ${count} 次，还差一点。汉字出现后快速交替敲击 F / J（或 D / K）即可轻松击破。`,
-    };
+  switch (step.kind) {
+    case 'tap_accent': {
+      const reqAcc = step.requireAccentHits ?? accentTotal;
+      const passed = hitCount >= step.requiredHits && accentHits >= reqAcc;
+      const allNormalHit = hitCount - accentHits >= total - accentTotal;
+      let retryTip = '听着木鱼拍子，普通圆圈按 F / J，方框重音按 Space。';
+      if (accentHits < reqAcc && allNormalHit) {
+        retryTip = '普通落印很稳啦！遇到醒目的朱砂方框重音字（斩 / 印）时，记得改按空格键（Space）。';
+      } else if (earlyBias > lateBias) {
+        retryTip = '本次落键略早：稍微多等半拍，让外侧缩圈贴紧汉字边缘时再按下。';
+      } else if (lateBias > earlyBias) {
+        retryTip = '本次落键略晚：跟着木鱼鼓点提前一点点落键会更精准。';
+      }
+      return {
+        passed,
+        summary: `命中 ${hitCount} / ${total} · 重音 ${accentHits} / ${accentTotal}`,
+        retryTip,
+      };
+    }
+
+    case 'hold_adv': {
+      const reqBends = step.requireBendsHit ?? 0;
+      const passed = hitCount >= step.requiredHits && bendsHitCount >= reqBends;
+      let retryTip = '按住字头不放划至末端，遇到菱形箭头时用另一只手按一下对应方向键。';
+      if (holdEarlyReleases > 0) {
+        retryTip = '松手稍早了：命中字头后请持续按住不松，直到光点划到轨迹末端再松开。';
+      } else if (hitCount >= step.requiredHits && bendsHitCount < reqBends) {
+        retryTip = '长按已经很稳啦！第二条「云」划到中间遇到菱形 ↑ 折笔时，保持按住长按不松，另一只手按一下 ↑（或 W）即可触发折笔！';
+      }
+      return {
+        passed,
+        summary: `长按 ${hitCount} / ${total} · 折笔 ${bendsHitCount} / ${bendsTotal}`,
+        retryTip,
+      };
+    }
+
+    case 'tone_pingze': {
+      const reqPz = step.requirePingzeHits ?? 0;
+      const passed = hitCount >= step.requiredHits && pingzeHits >= reqPz;
+      const retryTip =
+        pingzeHits < reqPz
+          ? '注意最后两个圆角方框字：「平」按 → 或 ↑ 任一键，「仄」按 ← 或 ↓ 任一键，同样享有 ×2 连击！'
+          : '留意字旁箭头与顶部提示：风 →(D)、流 ↑(W)、影 ←(A)、落 ↓(S)，平(→/↑)、仄(←/↓)。';
+      return {
+        passed,
+        summary: `声律 ${hitCount} / ${total} · 平仄 ${pingzeHits} / ${pingzeTotal}`,
+        retryTip,
+      };
+    }
+
+    case 'gliss': {
+      const passed = hitCount >= step.requiredHits;
+      return {
+        passed,
+        summary: `滑调 ${hitCount} / ${total}`,
+        retryTip: '戏腔滑调要连续按多个方向键：鸣(↑→)、浪(↓↑)、舞(←↑)，顺着弯弧亮起的箭头依次连按即可。',
+      };
+    }
+
+    case 'fuse_split': {
+      const reqFuse = step.requireFuseHits ?? 0;
+      const reqSplit = step.requireSplitHits ?? 0;
+      const passed =
+        hitCount >= step.requiredHits && fuseHits >= reqFuse && splitHits >= reqSplit;
+      let retryTip = '「合字」部件聚拢时同时按双键，「拆字」带裂纹时按提示依次敲击。';
+      if (fuseHits < reqFuse) {
+        retryTip = '「明」需同时按下 F+J，「花」需同时按下 Space+F（120ms 宽容窗口），两个键一起拍下去就能轻松合字！';
+      } else if (splitHits < reqSplit) {
+        retryTip = '拆字是依次连按：破(F→J)、裂(F→Space)、晶(F→J→Space)，跟着字下提示节奏一气劈开！';
+      }
+      return {
+        passed,
+        summary: `合字 ${fuseHits} / ${fuseTotal} · 拆字 ${splitHits} / ${splitTotal}`,
+        retryTip,
+      };
+    }
+
+    case 'charge': {
+      const passed = hitCount >= step.requiredHits;
+      return {
+        passed,
+        summary: `顿笔 ${hitCount} / ${total}`,
+        retryTip: '顿笔和普通音符相反：看到内侧虚线圈缩进来时就**提前按住**对应键（F / J / Space）蓄墨，等实心缩圈与圆环重合的瞬间**松手**落印！',
+      };
+    }
+
+    case 'mash_charge': {
+      const rapid = notes.find((n) => n.note.type === 'mash' && n.note.mashMode !== 'chargeSeq');
+      const chargeSeq = notes.find((n) => n.note.type === 'mash' && n.note.mashMode === 'chargeSeq');
+      const rapidHit = rapid?.status === 'hit';
+      const chargeHit = chargeSeq?.status === 'hit';
+      const passed = hitCount >= step.requiredHits;
+      let retryTip = '第一个「破」快速交替连敲 F / J；第二个「字里行间」先按住 Space 不放再敲 F / J 4 次！';
+      if (rapidHit && !chargeHit) {
+        retryTip = '普通连打已过关！「字里行间」是蓄力连打：必须**先按住 Space 不放**，再敲 4 下 F / J 点亮四字（不按住 Space 时敲 F / J 不会判定）！';
+      } else if (!rapidHit && chargeHit) {
+        retryTip = '蓄力连打已掌握！第一个「破」直接快速交替连按 F / J 击破即可。';
+      }
+      return {
+        passed,
+        summary: `普通连打 ${rapid?.mashCount ?? 0}/${rapid?.mashTarget ?? 6} · 蓄力连打 ${chargeSeq?.mashCount ?? 0}/${chargeSeq?.mashTarget ?? 4}`,
+        retryTip,
+      };
+    }
+
+    case 'corrupt_rest': {
+      const reqCorrupt = step.requireCorruptHits ?? corruptTotal;
+      const reqRest = step.requireRestPassed ?? 1;
+      const passed =
+        hitCount >= step.requiredHits && corruptHits >= reqCorrupt && restPassed >= reqRest;
+      let retryTip = '红框抖动的错字按 Space 净化，虚线红叉的「✕ 留白」绝对不要按键！';
+      if (corruptHits < reqCorrupt) {
+        retryTip = '看到红框抖动的错字（洪→鸿、境→镜）时，必须按下空格键（Space）才能一刀净化！';
+      } else if (restPassed < reqRest) {
+        retryTip = '遇到带虚线红叉「✕ 留白 · 勿按」的字时请把手松开，切勿按任何键，等它安静飘过就能拿到 PERFECT！';
+      }
+      return {
+        passed,
+        summary: `勘误 ${corruptHits} / ${corruptTotal} · 留白 ${restPassed} / ${restTotal}`,
+        retryTip,
+      };
+    }
+
+    case 'finale': {
+      const passed = hitCount >= step.requiredHits;
+      return {
+        passed,
+        summary: `命中 ${hitCount} / ${total}`,
+        retryTip: `本次命中 ${hitCount} / ${total}：副歌双牌按 F/J 择字，满墨可按 Shift 破境，末尾「初墨试笔」记得先按住 Space 再敲 F/J！`,
+      };
+    }
   }
-
-  if (step.requireAccentHits !== undefined) {
-    const passed = accentHits >= step.requireAccentHits;
-    const allNormalHit = hitCount - accentHits >= total - accentTotal;
-    return {
-      passed,
-      summary: `重音 ${accentHits} / ${accentTotal} · 总命中 ${hitCount} / ${total}`,
-      retryTip: allNormalHit
-        ? '普通音符已经很稳啦！遇到朱砂/霓虹方框的重音字时，记得改按空格键（Space）。'
-        : '前两字按 F / J，后两字带方框的重音按空格键（Space），跟着木鱼节拍再试一次。',
-    };
-  }
-
-  const passed = hitCount >= step.requiredHits;
-
-  if (step.kind === 'hold') {
-    return {
-      passed,
-      summary: `完成 ${hitCount} / ${total}`,
-      retryTip:
-        holdEarlyReleases > 0
-          ? '松手稍早了：命中字头后请持续按住，直到笔迹完全划到末端再放开。'
-          : '先在收缩圈贴合字头时按下 F 或 J，然后按住不放沿着轨迹滑至尾端。',
-    };
-  }
-
-  if (step.kind === 'tone') {
-    return {
-      passed,
-      summary: `词眼 ${hitCount} / ${total}`,
-      retryTip: '留意字旁箭头与顶部提示：风 →(D)、流 ↑(W)、影 ←(A)、落 ↓(S)，在缩圈重合时按下即可。',
-    };
-  }
-
-  let timingHint = '听着节拍木鱼声，等收缩圈刚好贴合汉字边缘时再落键。';
-  if (earlyBias > lateBias && earlyBias >= 1) {
-    timingHint = '本次略微偏早：稍微多等一拍，让收缩圈贴紧汉字再按下。';
-  } else if (lateBias > earlyBias && lateBias >= 1) {
-    timingHint = '本次略微偏晚：提前一点点顺着木鱼鼓点落键会更精准。';
-  }
-
-  return {
-    passed,
-    summary: `命中 ${hitCount} / ${total}`,
-    retryTip:
-      step.kind === 'finale'
-        ? `本次命中 ${hitCount} / ${total}，再练一次就能流畅拿下双主题切换！`
-        : timingHint,
-  };
 }
 
 export function getTutorialLiveProgress(
   step: TutorialStepSpec,
   notes: readonly NoteRuntimeState[],
+  snapshot?: FrameSnapshot,
 ): TutorialLiveProgress {
-  if (step.kind === 'mash') {
-    const mashNote = notes.find((n) => n.note.type === 'mash');
-    const count = mashNote?.mashCount ?? 0;
-    const target = mashNote?.mashTarget ?? 6;
-    const cleared = mashNote?.status === 'hit' || count >= target;
-    return {
-      label: cleared ? `✓ 击破 ${Math.min(count, target)}/${target}` : `连打 ${count} / ${target}`,
-      cleared,
-    };
-  }
-
-  if (step.requireAccentHits !== undefined) {
-    let accentHits = 0;
-    for (const st of notes) {
-      if (isAccentNote(st.note) && st.status === 'hit') accentHits += 1;
-    }
-    const cleared = accentHits >= step.requireAccentHits;
-    return {
-      label: cleared
-        ? `✓ 重音 ${accentHits}/${step.requireAccentHits}`
-        : `重音 ${accentHits} / ${step.requireAccentHits}`,
-      cleared,
-    };
-  }
-
   let hitCount = 0;
+  let activeTotal = 0;
   for (const st of notes) {
+    if (st.active === false && st.status === 'pending') continue;
+    activeTotal += 1;
     if (st.status === 'hit') hitCount += 1;
   }
-  const cleared = hitCount >= step.requiredHits;
-  const label = cleared
-    ? `✓ 达成 ${hitCount}/${notes.length}`
-    : `命中 ${hitCount} / ${step.requiredHits}`;
 
-  if (step.kind === 'tone') {
-    const toneStates = new Map<ToneDirection, 'hit' | 'missed'>();
-    let nextTone: ToneDirection | undefined;
-    for (const st of notes) {
-      if (st.note.type !== 'tone') continue;
-      const t = st.note.tone ?? 1;
-      if (st.status === 'hit') {
-        toneStates.set(t, 'hit');
-      } else if (st.status === 'missed') {
-        toneStates.set(t, 'missed');
-      } else if (nextTone === undefined) {
-        nextTone = t;
+  switch (step.kind) {
+    case 'tap_accent': {
+      let accentHits = 0;
+      for (const st of notes) {
+        if (isAccentNote(st.note) && st.status === 'hit') accentHits += 1;
       }
+      const reqAcc = step.requireAccentHits ?? 2;
+      const cleared = hitCount >= step.requiredHits && accentHits >= reqAcc;
+      return {
+        label: cleared
+          ? `✓ 达成 ${hitCount}/${activeTotal}`
+          : `命中 ${hitCount}/${step.requiredHits} · 重音 ${accentHits}/${reqAcc}`,
+        cleared,
+      };
     }
-    return { label, cleared, nextTone, toneStates };
-  }
 
-  return { label, cleared };
+    case 'hold_adv': {
+      let bendsHit = 0;
+      for (const st of notes) {
+        if (st.bendsHit) {
+          for (const b of st.bendsHit) if (b) bendsHit += 1;
+        }
+      }
+      const reqBends = step.requireBendsHit ?? 1;
+      const cleared = hitCount >= step.requiredHits && bendsHit >= reqBends;
+      return {
+        label: cleared
+          ? `✓ 折笔达成`
+          : `长按 ${hitCount}/${step.requiredHits} · 折笔 ${bendsHit}/${reqBends}`,
+        cleared,
+      };
+    }
+
+    case 'tone_pingze': {
+      let pingzeHits = 0;
+      const toneStates = new Map<ToneDirection, 'hit' | 'missed'>();
+      let nextTone: ToneDirection | undefined;
+      for (const st of notes) {
+        if (st.note.type === 'pingze' && st.status === 'hit') pingzeHits += 1;
+        if (st.note.type !== 'tone') continue;
+        const t = st.note.tone ?? 1;
+        if (st.status === 'hit') toneStates.set(t, 'hit');
+        else if (st.status === 'missed') toneStates.set(t, 'missed');
+        else if (nextTone === undefined) nextTone = t;
+      }
+      const cleared = hitCount >= step.requiredHits && pingzeHits >= (step.requirePingzeHits ?? 0);
+      return {
+        label: cleared ? `✓ 达成 ${hitCount}/${activeTotal}` : `声律 ${hitCount}/${step.requiredHits}`,
+        cleared,
+        nextTone,
+        toneStates,
+      };
+    }
+
+    case 'fuse_split': {
+      let fuseHits = 0;
+      let splitHits = 0;
+      for (const st of notes) {
+        if (st.note.type === 'fuse' && st.status === 'hit') fuseHits += 1;
+        if (st.note.type === 'split' && st.status === 'hit') splitHits += 1;
+      }
+      const cleared =
+        hitCount >= step.requiredHits &&
+        fuseHits >= (step.requireFuseHits ?? 0) &&
+        splitHits >= (step.requireSplitHits ?? 0);
+      return {
+        label: cleared ? `✓ 合拆达成` : `合 ${fuseHits}/2 · 拆 ${splitHits}/3`,
+        cleared,
+      };
+    }
+
+    case 'mash_charge': {
+      const rapid = notes.find((n) => n.note.type === 'mash' && n.note.mashMode !== 'chargeSeq');
+      const chargeSeq = notes.find((n) => n.note.type === 'mash' && n.note.mashMode === 'chargeSeq');
+      const cleared = hitCount >= step.requiredHits;
+      if (cleared) {
+        return { label: '✓ 全部击破', cleared: true };
+      }
+      if (rapid && rapid.status !== 'hit' && rapid.status !== 'missed') {
+        return {
+          label: `连打 ${rapid.mashCount}/${rapid.mashTarget}`,
+          cleared: false,
+        };
+      }
+      if (chargeSeq) {
+        return {
+          label: `蓄力 ${chargeSeq.mashCount}/${chargeSeq.mashTarget}`,
+          cleared: false,
+        };
+      }
+      return { label: `击破 ${hitCount}/${step.requiredHits}`, cleared: false };
+    }
+
+    case 'corrupt_rest': {
+      let corruptHits = 0;
+      let restPassed = 0;
+      for (const st of notes) {
+        if (st.note.type === 'corrupt' && st.status === 'hit') corruptHits += 1;
+        if (st.note.type === 'rest' && st.status === 'hit') restPassed += 1;
+      }
+      const cleared =
+        hitCount >= step.requiredHits &&
+        corruptHits >= (step.requireCorruptHits ?? 2) &&
+        restPassed >= (step.requireRestPassed ?? 1);
+      return {
+        label: cleared ? `✓ 净化避让达成` : `勘误 ${corruptHits}/2 · 留白 ${restPassed}/2`,
+        cleared,
+      };
+    }
+
+    case 'finale': {
+      const cleared = hitCount >= step.requiredHits;
+      const ink = snapshot?.ink;
+      if (ink?.overdriveActive) {
+        return { label: `✦ 破境中 · ${hitCount}/${activeTotal}`, cleared };
+      }
+      if (ink && ink.gauge >= 100) {
+        return { label: `满墨! 按 Shift 破境`, cleared };
+      }
+      return {
+        label: cleared ? `✓ 结业达成 ${hitCount}/${activeTotal}` : `命中 ${hitCount}/${step.requiredHits}`,
+        cleared,
+      };
+    }
+
+    default: {
+      const cleared = hitCount >= step.requiredHits;
+      return {
+        label: cleared ? `✓ 达成 ${hitCount}/${activeTotal}` : `命中 ${hitCount}/${step.requiredHits}`,
+        cleared,
+      };
+    }
+  }
 }
 
 export function combineTutorialStats(results: readonly (ScoreStats | null)[]): {
@@ -240,73 +495,76 @@ export function combineTutorialStats(results: readonly (ScoreStats | null)[]): {
   };
 }
 
-function buildVisualMarkup(step: TutorialStepSpec): string {
+function buildVisualMarkup(step: TutorialStepSpec, keys: ResolvedTutKeys): string {
   switch (step.kind) {
-    case 'tap':
+    case 'tap_accent':
       return `
-        <div class="tut-demo tut-demo--tap">
-          <div class="tut-glyph-stage" aria-hidden="true">
-            <span class="tut-ring-outer"></span>
-            <span class="tut-ring-target"></span>
-            <span class="tut-glyph">墨</span>
-          </div>
-          <div class="tut-keys-group">
-            <div class="tut-key-row">
-              <kbd class="tut-key" data-codes="KeyD,KeyF">F</kbd>
-              <span class="tut-key-or">或</span>
-              <kbd class="tut-key" data-codes="KeyJ,KeyK">J</kbd>
+        <div class="tut-demo tut-pair-grid">
+          <div class="tut-mini-card">
+            <div class="tut-glyph-stage tut-glyph-stage--compact" aria-hidden="true">
+              <span class="tut-ring-outer"></span>
+              <span class="tut-ring-target"></span>
+              <span class="tut-glyph tut-glyph--sm">墨</span>
             </div>
-            <span class="tut-key-caption">亦支持 D / K · 试着按下看看</span>
+            <div class="tut-key-row">
+              <kbd class="tut-key tut-key--sm" data-codes="${keys.leftCodes}">${keys.leftLabel}</kbd>
+              <span class="tut-key-or">/</span>
+              <kbd class="tut-key tut-key--sm" data-codes="${keys.rightCodes}">${keys.rightLabel}</kbd>
+            </div>
+            <span class="tut-key-caption">普通落印 · 缩圈重合按下</span>
+          </div>
+          <div class="tut-mini-card">
+            <div class="tut-glyph-stage tut-glyph-stage--compact tut-glyph-stage--accent" aria-hidden="true">
+              <span class="tut-stamp-outer"></span>
+              <span class="tut-stamp-target"></span>
+              <span class="tut-glyph tut-glyph--sm tut-glyph--accent">斩</span>
+            </div>
+            <div class="tut-key-row">
+              <kbd class="tut-key tut-key--wide tut-key--accent" data-codes="${keys.accentCodes}">${keys.accentLabel}</kbd>
+            </div>
+            <span class="tut-key-caption">方框重音 · 1.25× 得分</span>
           </div>
         </div>
       `;
-    case 'accent':
+
+    case 'hold_adv':
       return `
-        <div class="tut-demo tut-demo--accent">
-          <div class="tut-glyph-stage tut-glyph-stage--accent" aria-hidden="true">
-            <span class="tut-stamp-outer"></span>
-            <span class="tut-stamp-target"></span>
-            <span class="tut-glyph tut-glyph--accent">斩</span>
-          </div>
-          <div class="tut-keys-group">
-            <div class="tut-key-row">
-              <kbd class="tut-key tut-key--wide tut-key--accent" data-codes="Space">Space</kbd>
-            </div>
-            <span class="tut-key-caption">重音方框字专用 · 1.25× 得分</span>
-          </div>
-        </div>
-      `;
-    case 'hold':
-      return `
-        <div class="tut-demo tut-demo--hold">
-          <div class="tut-hold-track" aria-hidden="true">
-            <span class="tut-glyph tut-glyph--sm">行</span>
-            <div class="tut-hold-bar">
+        <div class="tut-demo tut-demo--col">
+          <div class="tut-hold-track tut-hold-track--adv" aria-hidden="true">
+            <span class="tut-glyph tut-glyph--sm">云</span>
+            <div class="tut-hold-bar tut-hold-bar--wide">
               <span class="tut-hold-fill"></span>
+              <span class="tut-hold-bend"><span class="tut-hold-bend-arrow">↑</span></span>
               <span class="tut-hold-head"></span>
             </div>
-            <span class="tut-hold-end">末</span>
+            <span class="tut-hold-tip-tag">◆ ${keys.accentLabel} / ○ 提笔</span>
           </div>
           <div class="tut-keys-group">
             <div class="tut-key-row">
-              <kbd class="tut-key" data-codes="KeyD,KeyF">F</kbd>
-              <kbd class="tut-key" data-codes="KeyJ,KeyK">J</kbd>
-              <span class="tut-hold-pill">按住不放 → 尾端</span>
+              <kbd class="tut-key tut-key--sm" data-codes="${keys.leftCodes}">${keys.leftLabel}</kbd>
+              <kbd class="tut-key tut-key--sm" data-codes="${keys.rightCodes}">${keys.rightLabel}</kbd>
+              <span class="tut-hold-pill">按住不放</span>
+              <span class="tut-key-or">+</span>
+              <kbd class="tut-key tut-key--sm tut-key--gold" data-codes="${keys.toneCodes[2]}">↑</kbd>
+              <span class="tut-key-or">折笔</span>
+              <span class="tut-key-or">+</span>
+              <kbd class="tut-key tut-key--sm tut-key--accent" data-codes="${keys.accentCodes}">${keys.accentLabel}</kbd>
             </div>
-            <span class="tut-key-caption">低于 55% 提前松手将判 MISS</span>
+            <span class="tut-key-caption">长按中途用另一手轻按方向键折笔，尾端松手或敲 ${keys.accentLabel} 收笔加分</span>
           </div>
         </div>
       `;
-    case 'tone': {
+
+    case 'tone_pingze': {
       const seq = step.toneSequence ?? [];
       const items = seq
         .map(
           (item) => `
-            <div class="tut-tone-chip" data-codes="${toneToCodes(item.tone)}">
+            <div class="tut-tone-chip" data-codes="${keys.toneCodes[item.tone]}">
               <span class="tut-tone-arrow">${item.arrow}</span>
               <span class="tut-tone-char">${item.text}</span>
               <span class="tut-tone-meta">${item.pinyin} · ${item.label}</span>
-              <span class="tut-tone-alt">${item.altKey}</span>
+              <span class="tut-tone-alt">${keys.toneLabel[item.tone]}</span>
             </div>
           `,
         )
@@ -314,93 +572,237 @@ function buildVisualMarkup(step: TutorialStepSpec): string {
       return `
         <div class="tut-demo tut-demo--tone">
           <div class="tut-tone-grid">${items}</div>
-          <span class="tut-key-caption">方向键或 WASD 均可 · 命中享 <strong>×2 连击与得分</strong></span>
+          <div class="tut-pingze-row">
+            <span class="tut-pz-badge tut-pz-badge--ping" data-codes="${keys.toneCodes[1]},${keys.toneCodes[2]}">
+              <strong>平</strong> → 或 ↑ 任一
+            </span>
+            <span class="tut-pz-badge tut-pz-badge--ze" data-codes="${keys.toneCodes[3]},${keys.toneCodes[4]}">
+              <strong>仄</strong> ← 或 ↓ 任一
+            </span>
+            <span class="tut-key-caption">均享 <strong>×2 连击与得分</strong></span>
+          </div>
         </div>
       `;
     }
-    case 'mash':
+
+    case 'gliss':
       return `
-        <div class="tut-demo tut-demo--mash">
-          <div class="tut-glyph-stage tut-glyph-stage--mash" aria-hidden="true">
-            <span class="tut-ring-target tut-ring-target--mash"></span>
-            <span class="tut-glyph tut-glyph--mash">破</span>
-          </div>
-          <div class="tut-keys-group">
-            <div class="tut-key-row">
-              <kbd class="tut-key tut-key--alt-l" data-codes="KeyD,KeyF">F</kbd>
-              <span class="tut-key-or">⇄</span>
-              <kbd class="tut-key tut-key--alt-r" data-codes="KeyJ,KeyK">J</kbd>
+        <div class="tut-demo tut-demo--col">
+          <div class="tut-gliss-showcase">
+            <div class="tut-gliss-item">
+              <span class="tut-gliss-char">鸣</span>
+              <div class="tut-gliss-steps">
+                <kbd class="tut-key tut-key--sm tut-key--gold" data-codes="${keys.toneCodes[2]}">↑</kbd>
+                <span class="tut-key-or">→</span>
+                <kbd class="tut-key tut-key--sm tut-key--gold" data-codes="${keys.toneCodes[1]}">→</kbd>
+              </div>
             </div>
-            <span class="tut-key-caption">快速连打 6 次击破 · 左右交替加分</span>
+            <div class="tut-gliss-item">
+              <span class="tut-gliss-char">浪</span>
+              <div class="tut-gliss-steps">
+                <kbd class="tut-key tut-key--sm tut-key--gold" data-codes="${keys.toneCodes[4]}">↓</kbd>
+                <span class="tut-key-or">→</span>
+                <kbd class="tut-key tut-key--sm tut-key--gold" data-codes="${keys.toneCodes[2]}">↑</kbd>
+              </div>
+            </div>
+            <div class="tut-gliss-item">
+              <span class="tut-gliss-char">舞</span>
+              <div class="tut-gliss-steps">
+                <kbd class="tut-key tut-key--sm tut-key--gold" data-codes="${keys.toneCodes[3]}">←</kbd>
+                <span class="tut-key-or">→</span>
+                <kbd class="tut-key tut-key--sm tut-key--gold" data-codes="${keys.toneCodes[2]}">↑</kbd>
+              </div>
+            </div>
+          </div>
+          <span class="tut-key-caption">沿着字下弯弧亮起的箭头<strong>依次连按方向键</strong>（×2 连击）</span>
+        </div>
+      `;
+
+    case 'fuse_split':
+      return `
+        <div class="tut-demo tut-pair-grid">
+          <div class="tut-mini-card">
+            <div class="tut-struct-preview" aria-hidden="true">
+              <span class="tut-part-chip tut-part-l">日</span>
+              <span class="tut-part-arrow">⇢ ⇠</span>
+              <span class="tut-part-chip tut-part-r">月</span>
+              <span class="tut-part-eq">=</span>
+              <span class="tut-glyph tut-glyph--sm tut-glyph--accent">明</span>
+            </div>
+            <div class="tut-key-row">
+              <kbd class="tut-key tut-key--sm" data-codes="${keys.leftCodes}">${keys.leftLabel}</kbd>
+              <span class="tut-key-or">+</span>
+              <kbd class="tut-key tut-key--sm" data-codes="${keys.rightCodes}">${keys.rightLabel}</kbd>
+              <span class="tut-key-or">/</span>
+              <kbd class="tut-key tut-key--sm tut-key--accent" data-codes="${keys.accentCodes}">${keys.accentLabel}</kbd>
+            </div>
+            <span class="tut-key-caption"><strong>合字 · 同时按</strong>（左右 ${keys.leftLabel}+${keys.rightLabel}，上下 ${keys.accentLabel}+${keys.leftLabel}）</span>
+          </div>
+          <div class="tut-mini-card">
+            <div class="tut-struct-preview" aria-hidden="true">
+              <span class="tut-glyph tut-glyph--sm">晶</span>
+              <span class="tut-part-eq">⚡</span>
+              <span class="tut-part-chip">日</span>
+              <span class="tut-part-chip">日</span>
+              <span class="tut-part-chip">日</span>
+            </div>
+            <div class="tut-key-row">
+              <kbd class="tut-key tut-key--sm" data-codes="${keys.leftCodes}">${keys.leftLabel}</kbd>
+              <span class="tut-key-or">→</span>
+              <kbd class="tut-key tut-key--sm" data-codes="${keys.rightCodes}">${keys.rightLabel}</kbd>
+              <span class="tut-key-or">→</span>
+              <kbd class="tut-key tut-key--sm tut-key--accent" data-codes="${keys.accentCodes}">${keys.accentLabel}</kbd>
+            </div>
+            <span class="tut-key-caption"><strong>拆字 · 依次按</strong>（左右 ${keys.leftLabel}→${keys.rightLabel}，上下 ${keys.leftLabel}→${keys.accentLabel}，三部 ${keys.leftLabel}→${keys.rightLabel}→${keys.accentLabel}）</span>
           </div>
         </div>
       `;
+
+    case 'charge':
+      return `
+        <div class="tut-demo">
+          <div class="tut-charge-well" aria-hidden="true">
+            <span class="tut-charge-liquid"></span>
+            <span class="tut-charge-dash"></span>
+            <span class="tut-glyph tut-glyph--sm">开</span>
+          </div>
+          <div class="tut-keys-group">
+            <div class="tut-charge-steps">
+              <span class="tut-charge-step is-hold">① 虚线圈到 → 提前按住蓄墨</span>
+              <span class="tut-key-or">→</span>
+              <span class="tut-charge-step is-release">② 实线圈重合 → 松手落印！</span>
+            </div>
+            <div class="tut-key-row">
+              <kbd class="tut-key tut-key--sm" data-codes="${keys.leftCodes}">${keys.leftLabel}</kbd>
+              <kbd class="tut-key tut-key--sm" data-codes="${keys.rightCodes}">${keys.rightLabel}</kbd>
+              <kbd class="tut-key tut-key--wide tut-key--accent" data-codes="${keys.accentCodes}">${keys.accentLabel}</kbd>
+            </div>
+            <span class="tut-key-caption">与普通点按相反：<strong>先按住、到点松手</strong></span>
+          </div>
+        </div>
+      `;
+
+    case 'mash_charge':
+      return `
+        <div class="tut-demo tut-pair-grid">
+          <div class="tut-mini-card">
+            <div class="tut-glyph-stage tut-glyph-stage--compact tut-glyph-stage--mash" aria-hidden="true">
+              <span class="tut-ring-target tut-ring-target--mash"></span>
+              <span class="tut-glyph tut-glyph--sm tut-glyph--mash">破</span>
+            </div>
+            <div class="tut-key-row">
+              <kbd class="tut-key tut-key--sm tut-key--alt-l" data-codes="${keys.leftCodes}">${keys.leftLabel}</kbd>
+              <span class="tut-key-or">⇄</span>
+              <kbd class="tut-key tut-key--sm tut-key--alt-r" data-codes="${keys.rightCodes}">${keys.rightLabel}</kbd>
+            </div>
+            <span class="tut-key-caption"><strong>急速连打</strong> · 交替狂敲击破</span>
+          </div>
+          <div class="tut-mini-card tut-mini-card--highlight">
+            <div class="tut-charge-seq-col" aria-hidden="true">
+              <span class="is-lit">字</span><span class="is-lit">里</span><span>行</span><span>间</span>
+            </div>
+            <div class="tut-key-row">
+              <kbd class="tut-key tut-key--wide tut-key--accent" data-codes="${keys.accentCodes}">按住 ${keys.accentLabel}</kbd>
+              <span class="tut-key-or">+</span>
+              <kbd class="tut-key tut-key--sm" data-codes="${keys.leftCodes}">${keys.leftLabel}</kbd>
+              <kbd class="tut-key tut-key--sm" data-codes="${keys.rightCodes}">${keys.rightLabel}</kbd>
+            </div>
+            <span class="tut-key-caption"><strong>蓄力连打</strong> · 必须先按住 ${keys.accentLabel} 再敲 ${keys.leftLabel}/${keys.rightLabel}</span>
+          </div>
+        </div>
+      `;
+
+    case 'corrupt_rest':
+      return `
+        <div class="tut-demo tut-pair-grid">
+          <div class="tut-mini-card">
+            <div class="tut-corrupt-box" aria-hidden="true">
+              <span class="tut-corrupt-bad">洪</span>
+              <span class="tut-corrupt-arrow">→</span>
+              <span class="tut-corrupt-good">鸿</span>
+            </div>
+            <div class="tut-key-row">
+              <kbd class="tut-key tut-key--wide tut-key--accent" data-codes="${keys.accentCodes}">${keys.accentLabel}</kbd>
+            </div>
+            <span class="tut-key-caption"><strong>勘误字</strong> · 红框抖动错字按 ${keys.accentLabel} 净化</span>
+          </div>
+          <div class="tut-mini-card">
+            <div class="tut-rest-box" aria-hidden="true">
+              <span class="tut-rest-x">✕</span>
+              <span class="tut-rest-char">留</span>
+            </div>
+            <span class="tut-rest-pill">松开双手 · 切勿按键</span>
+            <span class="tut-key-caption"><strong>留白</strong> · 静待飘过即获 PERFECT</span>
+          </div>
+        </div>
+      `;
+
     case 'finale':
       return `
         <div class="tut-demo tut-demo--finale">
-          <div class="tut-theme-split" aria-hidden="true">
-            <span class="tut-split-pill tut-split-pill--ink">水墨戏台</span>
-            <span class="tut-split-arrow">⇄</span>
-            <span class="tut-split-pill tut-split-pill--glitch">故障霓虹</span>
+          <div class="tut-choice-pair" aria-hidden="true">
+            <span class="tut-split-pill tut-split-pill--ink">${keys.leftLabel} ← 表 · 守墨</span>
+            <span class="tut-split-arrow">择字</span>
+            <span class="tut-split-pill tut-split-pill--glitch">里 · 破境 → ${keys.rightLabel}</span>
           </div>
           <div class="tut-key-row">
-            <kbd class="tut-key" data-codes="KeyD,KeyF">F</kbd>
-            <kbd class="tut-key" data-codes="KeyJ,KeyK">J</kbd>
-            <kbd class="tut-key tut-key--wide tut-key--accent" data-codes="Space">Space</kbd>
-            <kbd class="tut-key tut-key--sm" data-codes="ArrowRight,KeyD">→</kbd>
-            <kbd class="tut-key tut-key--sm" data-codes="ArrowDown,KeyS">↓</kbd>
+            <kbd class="tut-key tut-key--sm" data-codes="${keys.leftCodes}">${keys.leftLabel}</kbd>
+            <kbd class="tut-key tut-key--sm" data-codes="${keys.rightCodes}">${keys.rightLabel}</kbd>
+            <kbd class="tut-key tut-key--wide tut-key--accent" data-codes="${keys.accentCodes}">${keys.accentLabel}</kbd>
+            <kbd class="tut-key tut-key--wide tut-key--gold" data-codes="${keys.odCodes}">${keys.odLabel} 破境</kbd>
           </div>
-          <span class="tut-key-caption">96 BPM · 约 15 秒完整串联四类音符</span>
+          <span class="tut-key-caption">墨韵蓄满 100% 时按 <strong>${keys.odLabel}</strong> 破境反转境界并显现隐藏〔里句〕</span>
         </div>
       `;
   }
 }
 
-function buildDockKeysMarkup(step: TutorialStepSpec): string {
+function buildDockKeysMarkup(step: TutorialStepSpec, keys: ResolvedTutKeys): string {
   switch (step.kind) {
-    case 'tap':
-    case 'hold':
-    case 'mash':
+    case 'tap_accent':
+    case 'fuse_split':
+    case 'charge':
+    case 'mash_charge':
       return `
-        <kbd class="tut-dock-key" data-codes="KeyD,KeyF">F</kbd>
-        <kbd class="tut-dock-key" data-codes="KeyJ,KeyK">J</kbd>
+        <kbd class="tut-dock-key" data-codes="${keys.leftCodes}">${keys.leftLabel}</kbd>
+        <kbd class="tut-dock-key" data-codes="${keys.rightCodes}">${keys.rightLabel}</kbd>
+        <kbd class="tut-dock-key tut-dock-key--wide tut-dock-key--accent" data-codes="${keys.accentCodes}">${keys.accentLabel}</kbd>
       `;
-    case 'accent':
+    case 'hold_adv':
       return `
-        <kbd class="tut-dock-key" data-codes="KeyD,KeyF">F</kbd>
-        <kbd class="tut-dock-key" data-codes="KeyJ,KeyK">J</kbd>
-        <kbd class="tut-dock-key tut-dock-key--wide tut-dock-key--accent" data-codes="Space">Space</kbd>
+        <kbd class="tut-dock-key" data-codes="${keys.leftCodes}">${keys.leftLabel}</kbd>
+        <kbd class="tut-dock-key" data-codes="${keys.rightCodes}">${keys.rightLabel}</kbd>
+        <kbd class="tut-dock-key" data-codes="${keys.toneCodes[2]}">↑</kbd>
+        <kbd class="tut-dock-key tut-dock-key--wide tut-dock-key--accent" data-codes="${keys.accentCodes}">${keys.accentLabel}</kbd>
       `;
-    case 'tone': {
+    case 'tone_pingze': {
       const seq = step.toneSequence ?? [];
       return seq
         .map(
           (item) =>
-            `<span class="tut-dock-tone" data-tone="${item.tone}" data-codes="${toneToCodes(item.tone)}">${item.arrow}${item.text}</span>`,
+            `<span class="tut-dock-tone" data-tone="${item.tone}" data-codes="${keys.toneCodes[item.tone]}">${item.arrow}${item.text}</span>`,
         )
         .join('');
     }
+    case 'gliss':
+      return `
+        <kbd class="tut-dock-key" data-codes="${keys.toneCodes[2]}">↑</kbd>
+        <kbd class="tut-dock-key" data-codes="${keys.toneCodes[1]}">→</kbd>
+        <kbd class="tut-dock-key" data-codes="${keys.toneCodes[4]}">↓</kbd>
+        <kbd class="tut-dock-key" data-codes="${keys.toneCodes[3]}">←</kbd>
+      `;
+    case 'corrupt_rest':
+      return `
+        <kbd class="tut-dock-key" data-codes="${keys.leftCodes}">${keys.leftLabel}</kbd>
+        <kbd class="tut-dock-key tut-dock-key--wide tut-dock-key--accent" data-codes="${keys.accentCodes}">${keys.accentLabel}</kbd>
+      `;
     case 'finale':
       return `
-        <kbd class="tut-dock-key" data-codes="KeyD,KeyF">F</kbd>
-        <kbd class="tut-dock-key" data-codes="KeyJ,KeyK">J</kbd>
-        <kbd class="tut-dock-key tut-dock-key--wide tut-dock-key--accent" data-codes="Space">Space</kbd>
-        <kbd class="tut-dock-key" data-codes="ArrowRight,KeyD">→</kbd>
-        <kbd class="tut-dock-key" data-codes="ArrowDown,KeyS">↓</kbd>
+        <kbd class="tut-dock-key" data-codes="${keys.leftCodes}">${keys.leftLabel}</kbd>
+        <kbd class="tut-dock-key" data-codes="${keys.rightCodes}">${keys.rightLabel}</kbd>
+        <kbd class="tut-dock-key tut-dock-key--wide tut-dock-key--accent" data-codes="${keys.accentCodes}">${keys.accentLabel}</kbd>
+        <kbd class="tut-dock-key tut-dock-key--wide" data-codes="${keys.odCodes}">${keys.odLabel}</kbd>
       `;
-  }
-}
-
-function toneToCodes(tone: ToneDirection): string {
-  switch (tone) {
-    case 1:
-      return 'ArrowRight,KeyD';
-    case 2:
-      return 'ArrowUp,KeyW';
-    case 3:
-      return 'ArrowLeft,KeyA';
-    case 4:
-      return 'ArrowDown,KeyS';
   }
 }
 
@@ -437,7 +839,9 @@ export class TutorialView {
   private readonly dockProgressEl: HTMLElement;
 
   private modalMode: TutorialModalMode = 'briefing';
-  private activeStepId = '';
+  private activeStep: TutorialStepSpec | null = null;
+  private activeStepSig = '';
+  private resolvedKeys: ResolvedTutKeys = resolveTutKeys(getPresetBindings('standard'));
   private keyNodes: KeyCapBinding[] = [];
   private toneDockNodes: Map<ToneDirection, HTMLElement> = new Map();
   private lastCountInActive: boolean | null = null;
@@ -454,7 +858,7 @@ export class TutorialView {
 
     const stepperHtml = TUTORIAL_STEPS.map(
       (step) => `
-        <button type="button" class="tut-step-pill" data-step-idx="${step.index}">
+        <button type="button" class="tut-step-pill" data-step-idx="${step.index}" title="${step.title}">
           <span class="tut-step-num">${pad2(step.index + 1)}</span>
           <span class="tut-step-name">${step.shortLabel}</span>
         </button>
@@ -561,7 +965,10 @@ export class TutorialView {
     });
 
     this.stepperEl.addEventListener('click', (event) => {
-      const target = event.target instanceof HTMLElement ? event.target.closest<HTMLButtonElement>('.tut-step-pill') : null;
+      const target =
+        event.target instanceof HTMLElement
+          ? event.target.closest<HTMLButtonElement>('.tut-step-pill')
+          : null;
       if (!target) return;
       const idx = Number(target.dataset.stepIdx);
       if (Number.isInteger(idx) && idx >= 0 && idx < TUTORIAL_STEPS.length) {
@@ -569,6 +976,14 @@ export class TutorialView {
         callbacks.onSelectStep(idx);
       }
     });
+  }
+
+  public setKeyBindings(kb: KeyBindings): void {
+    this.resolvedKeys = resolveTutKeys(kb);
+    this.activeStepSig = '';
+    if (this.activeStep) {
+      this.mountStepVisuals(this.activeStep);
+    }
   }
 
   public setVisible(visible: boolean): void {
@@ -678,9 +1093,10 @@ export class TutorialView {
       this.dockProgressEl.hidden = inCountIn;
     }
 
-    const progress = !inCountIn || step.kind === 'tone'
-      ? getTutorialLiveProgress(step, snapshot.notes)
-      : null;
+    const progress =
+      !inCountIn || step.kind === 'tone_pingze'
+        ? getTutorialLiveProgress(step, snapshot.notes, snapshot)
+        : null;
 
     if (inCountIn) {
       if (beatFloor !== this.lastCountInBeat) {
@@ -701,7 +1117,7 @@ export class TutorialView {
       }
     }
 
-    if (step.kind === 'tone' && this.toneDockNodes.size > 0 && progress) {
+    if (step.kind === 'tone_pingze' && this.toneDockNodes.size > 0 && progress) {
       const sig = `${progress.nextTone ?? 0}:${progress.toneStates?.get(1) ?? ''}:${progress.toneStates?.get(2) ?? ''}:${progress.toneStates?.get(3) ?? ''}:${progress.toneStates?.get(4) ?? ''}`;
       if (sig !== this.lastToneSig) {
         this.lastToneSig = sig;
@@ -734,10 +1150,13 @@ export class TutorialView {
   }
 
   private mountStepVisuals(step: TutorialStepSpec): void {
-    if (this.activeStepId === step.id) return;
-    this.activeStepId = step.id;
-    this.visualEl.innerHTML = buildVisualMarkup(step);
-    this.dockKeysEl.innerHTML = buildDockKeysMarkup(step);
+    this.activeStep = step;
+    const keys = this.resolvedKeys;
+    const sig = `${step.id}:${keys.leftCodes}:${keys.rightCodes}:${keys.accentCodes}:${keys.odCodes}:${keys.toneCodes[1]}:${keys.toneCodes[2]}`;
+    if (this.activeStepSig === sig) return;
+    this.activeStepSig = sig;
+    this.visualEl.innerHTML = buildVisualMarkup(step, keys);
+    this.dockKeysEl.innerHTML = buildDockKeysMarkup(step, keys);
     this.keyNodes = Array.from(this.el.querySelectorAll<HTMLElement>('[data-codes]'))
       .map((el) => ({ el, codes: (el.dataset.codes ?? '').split(',').filter(Boolean) }))
       .filter((item) => item.codes.length > 0);

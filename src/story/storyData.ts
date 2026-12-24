@@ -19,76 +19,76 @@ export interface StoryBackdropAsset {
 
 export const STORY_BACKDROPS: Readonly<Record<StoryBackdropId, StoryBackdropAsset>> = {
   studio: {
-    url: '/assets/story/bg-studio.png',
+    url: './assets/story/bg-studio.png',
     fallbackGradient:
       'radial-gradient(circle at 26% 32%, rgba(212, 168, 92, 0.28), transparent 48%), radial-gradient(circle at 76% 38%, rgba(44, 168, 232, 0.24), transparent 52%), linear-gradient(145deg, #1b1820 0%, #24212c 48%, #121522 100%)',
     caption: '深夜调音书斋 · 丑时',
   },
   'ink-river': {
-    url: '/assets/story/bg-ink-river.png',
+    url: './assets/story/bg-ink-river.png',
     fallbackGradient:
       'radial-gradient(circle at 50% 24%, rgba(244, 237, 224, 0.36), transparent 44%), linear-gradient(180deg, #1a2838 0%, #263b4c 52%, #131c26 100%)',
     caption: '墨江孤舟 · 月落西江',
   },
   'crimson-theater': {
-    url: '/assets/story/bg-crimson-theater.png',
+    url: './assets/story/bg-crimson-theater.png',
     fallbackGradient:
       'radial-gradient(circle at 72% 28%, rgba(255, 196, 108, 0.36), transparent 42%), linear-gradient(160deg, #4b181f 0%, #7c2427 48%, #2a1016 100%)',
     caption: '赤霞水榭 · 夕照戏台',
   },
   'cyber-city': {
-    url: '/assets/story/bg-cyber-city.png',
+    url: './assets/story/bg-cyber-city.png',
     fallbackGradient:
       'radial-gradient(circle at 30% 28%, rgba(0, 240, 255, 0.26), transparent 44%), radial-gradient(circle at 74% 34%, rgba(255, 36, 127, 0.26), transparent 46%), linear-gradient(165deg, #0b0920 0%, #191042 54%, #090718 100%)',
     caption: '星虹残卷城 · 零点频段',
   },
   'cg-true': {
-    url: '/assets/story/cg-ending-true.png',
+    url: './assets/story/cg-ending-true.png',
     fallbackGradient:
       'radial-gradient(circle at 46% 32%, rgba(255, 224, 166, 0.42), transparent 48%), radial-gradient(circle at 68% 42%, rgba(56, 198, 255, 0.34), transparent 52%), linear-gradient(155deg, #272235 0%, #3a324f 50%, #1d2638 100%)',
     caption: '真结局 · 字里行间',
     isCg: true,
   },
   'cg-ink': {
-    url: '/assets/story/cg-ending-ink.png',
+    url: './assets/story/cg-ending-ink.png',
     fallbackGradient:
       'radial-gradient(circle at 48% 36%, rgba(244, 212, 148, 0.32), transparent 46%), linear-gradient(170deg, #1b242c 0%, #2c3a43 52%, #151b22 100%)',
     caption: '水墨结局 · 长卷归墨',
     isCg: true,
   },
   'cg-glitch': {
-    url: '/assets/story/cg-ending-glitch.png',
+    url: './assets/story/cg-ending-glitch.png',
     fallbackGradient:
       'radial-gradient(circle at 50% 30%, rgba(0, 240, 255, 0.34), transparent 48%), radial-gradient(circle at 64% 60%, rgba(255, 36, 127, 0.34), transparent 52%), linear-gradient(155deg, #120b2e 0%, #24124d 50%, #09061a 100%)',
     caption: '星虹结局 · 星海新章',
     isCg: true,
   },
   'cutin-ink': {
-    url: '/assets/cutin-ink.png',
+    url: './assets/cutin-ink.png',
     fallbackGradient: 'linear-gradient(135deg, #1b1917 0%, #4d1b18 100%)',
     caption: '破境 · 墨韵流光',
     isCg: true,
   },
   'cutin-glitch': {
-    url: '/assets/cutin-glitch.png',
+    url: './assets/cutin-glitch.png',
     fallbackGradient: 'linear-gradient(135deg, #0b0924 0%, #36124e 100%)',
     caption: '破境 · 星虹共鸣',
     isCg: true,
   },
   'jacket-moren': {
-    url: '/assets/jacket-moren.png',
+    url: './assets/jacket-moren.png',
     fallbackGradient: 'linear-gradient(135deg, #182738 0%, #2d4d68 100%)',
     caption: '曲绘 · 墨刃惊鸿',
     isCg: true,
   },
   'jacket-chixia': {
-    url: '/assets/jacket-chixia.png',
+    url: './assets/jacket-chixia.png',
     fallbackGradient: 'linear-gradient(135deg, #56161c 0%, #9b302b 100%)',
     caption: '曲绘 · 赤霞戏梦',
     isCg: true,
   },
   'jacket-saibo': {
-    url: '/assets/jacket-saibo.png',
+    url: './assets/jacket-saibo.png',
     fallbackGradient: 'linear-gradient(135deg, #100b2d 0%, #3a1968 100%)',
     caption: '曲绘 · 赛博残卷',
     isCg: true,

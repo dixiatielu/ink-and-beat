@@ -206,7 +206,7 @@ export class ResultView {
         <header class="result-header">
           <div class="result-header-lead">
             <div class="result-jacket-wrap">
-              <img class="result-jacket-img" data-role="result-jacket" src="/assets/jacket-moren.png" alt="曲绘封面" draggable="false" />
+              <img class="result-jacket-img" data-role="result-jacket" src="./assets/jacket-moren.png" alt="曲绘封面" draggable="false" />
             </div>
             <div class="result-meta">
               <span class="result-kicker">RESULT · 演武结算</span>
@@ -227,7 +227,7 @@ export class ResultView {
         <div class="result-diva-strip" data-role="result-diva" data-mood="celebrate">
           <div class="result-diva-art">
             <span class="result-diva-halo" aria-hidden="true"></span>
-            <img class="result-diva-img" data-role="result-diva-img" src="/assets/diva-result-s.png" alt="墨璃结算表情" draggable="false" />
+            <img class="result-diva-img" data-role="result-diva-img" src="./assets/diva-result-s.png" alt="墨璃结算表情" draggable="false" />
           </div>
           <div class="result-diva-speech">
             <span class="result-diva-badge" data-role="result-diva-badge">墨璃 · 神品礼赞</span>

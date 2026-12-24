@@ -24,34 +24,34 @@ export const DIVA_PROFILE = {
   inkFormTitle: '水墨流光形态',
   glitchFormTitle: '星虹歌姬形态',
   sprites: {
-    ink: '/assets/diva-ink.png',
-    glitch: '/assets/diva-glitch.png',
-    resultS: '/assets/diva-result-s.png',
-    resultCheer: '/assets/diva-result-cheer.png',
+    ink: './assets/diva-ink.png',
+    glitch: './assets/diva-glitch.png',
+    resultS: './assets/diva-result-s.png',
+    resultCheer: './assets/diva-result-cheer.png',
   },
   cutins: {
-    ink: '/assets/cutin-ink.png',
-    glitch: '/assets/cutin-glitch.png',
+    ink: './assets/cutin-ink.png',
+    glitch: './assets/cutin-glitch.png',
   },
 } as const;
 
 export const SONG_VISUALS: Readonly<Record<string, DivaSongVisual>> = {
   moren: {
-    jacket: '/assets/jacket-moren.png',
+    jacket: './assets/jacket-moren.png',
     voicebank: '筝 × 长笛',
     genreBadge: '国风流行 · PV',
     accentHex: '#2ca8e8',
     line: '《墨刃惊鸿》！先听筝弹一句，再跟着长笛走♪',
   },
   chixia: {
-    jacket: '/assets/jacket-chixia.png',
+    jacket: './assets/jacket-chixia.png',
     voicebank: '钢琴 × 弦乐',
     genreBadge: '戏韵古风 · PV',
     accentHex: '#e2363c',
     line: '《赤霞戏梦》里，试着跟着钢琴数「一二三、一二三」♪',
   },
   saibo: {
-    jacket: '/assets/jacket-saibo.png',
+    jacket: './assets/jacket-saibo.png',
     voicebank: '钟音 × 合成器',
     genreBadge: '霓虹碎拍 · PV',
     accentHex: '#9d6bff',
@@ -60,7 +60,7 @@ export const SONG_VISUALS: Readonly<Record<string, DivaSongVisual>> = {
 };
 
 export const FALLBACK_SONG_VISUAL: DivaSongVisual = {
-  jacket: '/assets/jacket-moren.png',
+  jacket: './assets/jacket-moren.png',
   voicebank: '墨璃 V5 · 自定义曲目',
   genreBadge: '自制 PV',
   accentHex: '#38b6ff',

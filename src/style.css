@@ -3510,6 +3510,17 @@ input:focus-visible {
   overflow-y: auto;
 }
 
+/* Keep the decorative ticks inside the scrollable panel. */
+.menu-panel::after,
+.menu-panel > .card-corners::before {
+  right: 0;
+}
+
+.menu-panel::after,
+.menu-panel > .card-corners::after {
+  bottom: 0;
+}
+
 .menu-tabs {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
